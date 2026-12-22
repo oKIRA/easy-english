@@ -2,9 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Users,
   Video,
-  BookOpen,
   CalendarCheck2,
-  HardDrive,
   ExternalLink,
   Clock,
   Sparkles,
@@ -27,9 +25,6 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
   const [stats, setStats] = useState({
     studentsCount: 0,
     confirmedBookings: 0,
-    coursesCount: 0,
-    storageUsedBytes: 0,
-    storageLimitBytes: 0,
   });
   const [nextBooking, setNextBooking] = useState<Booking | null>(null);
   const [nextStudentName, setNextStudentName] = useState('');
@@ -40,19 +35,17 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
       if (!currentUser?.uid) return;
       try {
         const teacherId = currentUser.uid;
-        const [relSnap, coursesSnap, bookingsSnap, quotaSnapshot] = await Promise.all([
+        const [relSnap, bookingsSnap] = await Promise.all([
           getDocs(query(
             collection(db, 'teacherStudentRelationships'),
             where('teacherId', '==', teacherId),
             where('status', '==', 'active')
           )),
-          getDocs(query(collection(db, 'courses'), where('teacherId', '==', teacherId))),
           getDocs(query(
             collection(db, 'bookings'),
             where('teacherId', '==', teacherId),
             where('status', '==', 'confirmed')
           )),
-          getDoc(doc(db, 'storageQuotas', teacherId)),
         ]);
         const activeStudentIds = new Set(relSnap.docs.map((relationship) => relationship.data().studentId));
         const bookings = bookingsSnap.docs
@@ -68,9 +61,6 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
         setStats({
           studentsCount: activeStudentIds.size,
           confirmedBookings: bookingsSnap.size,
-          coursesCount: coursesSnap.size,
-          storageUsedBytes: quotaSnapshot.exists() ? Number(quotaSnapshot.data().usedBytes) || 0 : 0,
-          storageLimitBytes: quotaSnapshot.exists() ? Number(quotaSnapshot.data().limitBytes) || 0 : 0,
         });
         setNextBooking(nextB);
         setNextStudentName(studentName);
@@ -82,9 +72,6 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
     void loadTeacherDashboard();
   }, [currentUser, error]);
 
-  const storagePercent = stats.storageLimitBytes
-    ? Math.round((stats.storageUsedBytes / stats.storageLimitBytes) * 100)
-    : 0;
   const handleStartLesson = () => {
     if (!nextBooking) {
       onNavigate('schedule');
@@ -112,7 +99,7 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
             Bem-vindo(a), {currentUser?.name || 'Professor'}
           </h1>
           <p className="text-xs text-[#64748B] max-w-xl mt-1 leading-relaxed">
-            Acompanhe o progresso dos seus alunos vinculados, conduza mentorias via Zoom integrado e gerencie suas aulas e anotações.
+            Acompanhe suas aulas da semana e acesse seus alunos vinculados.
           </p>
         </div>
 
@@ -139,7 +126,7 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
       <TeacherWeekCalendar agenda={agenda} onConnectGoogle={() => onNavigate('integrations')} />
 
       {/* Metrics Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <StatCard
           title="Alunos Vinculados"
           value={stats.studentsCount}
@@ -153,22 +140,6 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
           icon={<Video className="w-5 h-5" />}
           color="emerald"
           subtitle="Aulas confirmadas"
-        />
-        <StatCard
-          title="Cursos Ativos"
-          value={stats.coursesCount}
-          icon={<BookOpen className="w-5 h-5" />}
-          color="purple"
-          subtitle="Publicados para seus alunos"
-        />
-        <StatCard
-          title="Cota de Vídeo (Storage)"
-          value={`${(stats.storageUsedBytes / (1024 * 1024)).toFixed(0)} MB`}
-          icon={<HardDrive className="w-5 h-5" />}
-          color="amber"
-          subtitle={stats.storageLimitBytes
-            ? `De ${(stats.storageLimitBytes / (1024 * 1024)).toFixed(0)} MB (${storagePercent}% em uso)`
-            : 'Cota ainda não configurada'}
         />
       </div>
 
@@ -227,31 +198,17 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
           <CardHeader title="Atalhos Docentes" subtitle="Navegação rápida" />
           <div className="space-y-2">
             <button
+              onClick={() => onNavigate('schedule')}
+              className="w-full p-3 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 text-left transition-all text-xs font-semibold text-slate-800 flex items-center justify-between"
+            >
+              <span>Agenda e Horários</span>
+              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+            </button>
+            <button
               onClick={() => onNavigate('students')}
               className="w-full p-3 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 text-left transition-all text-xs font-semibold text-slate-800 flex items-center justify-between"
             >
               <span>Ver Meus Alunos & Notas Privadas</span>
-              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-            </button>
-            <button
-              onClick={() => onNavigate('assessments')}
-              className="w-full p-3 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 text-left transition-all text-xs font-semibold text-slate-800 flex items-center justify-between"
-            >
-              <span>Corrigir Avaliações & Dar Feedback</span>
-              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-            </button>
-            <button
-              onClick={() => onNavigate('media')}
-              className="w-full p-3 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 text-left transition-all text-xs font-semibold text-slate-800 flex items-center justify-between"
-            >
-              <span>Subir Videoaula Gravada (Cota)</span>
-              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-            </button>
-            <button
-              onClick={() => onNavigate('integrations')}
-              className="w-full p-3 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 text-left transition-all text-xs font-semibold text-slate-800 flex items-center justify-between"
-            >
-              <span>Configurar Zoom & Google Agenda</span>
               <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
             </button>
           </div>
