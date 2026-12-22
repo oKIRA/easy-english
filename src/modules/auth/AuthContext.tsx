@@ -2,12 +2,11 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import {
   User as FirebaseUser,
   onAuthStateChanged,
-  getRedirectResult,
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
   sendEmailVerification,
   signInWithEmailAndPassword,
-  signInWithRedirect,
+  signInWithPopup,
   signOut as firebaseSignOut,
   updateProfile,
 } from 'firebase/auth';
@@ -42,20 +41,24 @@ function getSignInErrorMessage(error: unknown): string {
   if (error && typeof error === 'object' && 'code' in error) {
     switch (error.code) {
       case 'auth/configuration-not-found':
+      case 'auth/operation-not-allowed':
         return 'O login Google não está habilitado no Firebase. No Console, abra Authentication > Sign-in method, habilite Google e salve.';
       case 'auth/unauthorized-domain':
         return 'Este domínio ainda não está autorizado. Adicione o endereço atual em Authentication > Settings > Authorized domains no Firebase.';
-      case 'auth/operation-not-allowed':
-        return 'O método de e-mail e senha não está habilitado. No Firebase Console, abra Authentication > Sign-in method e ative E-mail/senha.';
+      case 'auth/invalid-api-key':
+        return 'A chave de API Firebase deste aplicativo é inválida. Confira a configuração do app web no projeto Firebase selecionado.';
+      case 'auth/network-request-failed':
+        return 'Não foi possível conectar ao serviço de autenticação. Verifique a conexão e tente novamente.';
+      case 'auth/popup-blocked':
+        return 'O navegador bloqueou a janela de login. Permita pop-ups para este site e tente novamente.';
+      case 'auth/popup-closed-by-user':
+        return 'A janela de login foi fechada antes de concluir a autenticação.';
       case 'auth/email-already-in-use':
         return 'Este e-mail já possui uma conta. Entre com sua senha ou use a opção de login com Google.';
       case 'auth/weak-password':
         return 'A senha precisa ter pelo menos 6 caracteres.';
       case 'auth/invalid-credential':
         return 'E-mail ou senha incorretos.';
-      case 'auth/popup-blocked':
-      case 'auth/popup-closed-by-user':
-        return 'O login foi interrompido pelo navegador. Tente novamente e permita a abertura da página de autenticação.';
       default:
         return error instanceof Error ? error.message : 'Não foi possível concluir a autenticação.';
     }
@@ -72,7 +75,7 @@ function getProfileErrorMessage(error: unknown): string {
     normalizedMessage.includes('cloud firestore api has not been used') ||
     normalizedMessage.includes('cloud firestore api is disabled')
   ) {
-    return 'Sua conta Google foi autenticada, mas o Cloud Firestore ainda não está ativado neste projeto. Ative a API e crie o banco padrão (default) no Firebase Console para continuar.';
+    return 'Sua conta Google foi autenticada, mas não foi possível acessar o Firestore configurado para este projeto. Confirme se a API está ativa e se o banco de dados configurado existe.';
   }
 
   if (normalizedMessage.includes('permission-denied') || normalizedMessage.includes('missing or insufficient permissions')) {
@@ -113,6 +116,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           if (userSnap.exists()) {
             const userData = userSnap.data() as User;
+            if (!isBootstrapAdmin && (userData.status === 'suspended' || userData.status === 'inactive')) {
+              setCurrentUser(null);
+              setAuthError('Sua conta está suspensa. Fale com a administração da escola.');
+              setIsLoading(false);
+              return;
+            }
             const role = isBootstrapAdmin ? 'admin' : userData.role;
             const mergedUser = { ...userData, uid: fbUser.uid, role, email } as User;
             if (role !== userData.role) {
@@ -179,18 +188,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoading(false);
     });
 
-    getRedirectResult(auth)
-      .then((result) => {
-        if (result?.user) {
-          setFirebaseUser(result.user);
-        }
-      })
-      .catch((err: unknown) => {
-        setAuthError(getSignInErrorMessage(err));
-        setIsLoading(false);
-        console.error('Google redirect sign-in failed:', err);
-      });
-
     return () => unsubscribe();
   }, []);
 
@@ -199,7 +196,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthError(null);
       setIsLoading(true);
       const provider = new GoogleAuthProvider();
-      await signInWithRedirect(auth, provider);
+      provider.setCustomParameters({ prompt: 'select_account' });
+      await signInWithPopup(auth, provider);
     } catch (err) {
       console.error('Google Sign In failed:', err);
       setIsLoading(false);

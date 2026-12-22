@@ -21,7 +21,8 @@ import {
   where,
   serverTimestamp,
 } from 'firebase/firestore';
-import { db } from '../../infrastructure/firebase/firebase';
+import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { db, storage } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
 import { Course, CourseModule, Lesson } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
@@ -46,6 +47,8 @@ export const TeacherCoursesView: React.FC = () => {
   const [isCourseModalOpen, setIsCourseModalOpen] = useState(false);
   const [courseTitle, setCourseTitle] = useState('');
   const [courseDesc, setCourseDesc] = useState('');
+  const [courseCoverImageUrl, setCourseCoverImageUrl] = useState('');
+  const [courseCoverFile, setCourseCoverFile] = useState<File | null>(null);
   const [courseLevel, setCourseLevel] = useState('B1 - B2 Intermediate');
   const [courseVisibility, setCourseVisibility] = useState<'all_my_students' | 'enrolled_only'>('all_my_students');
 
@@ -123,9 +126,26 @@ export const TeacherCoursesView: React.FC = () => {
       error('Não foi possível identificar o professor autenticado.');
       return;
     }
+    if (courseCoverFile && (
+      !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(courseCoverFile.type)
+      || courseCoverFile.size > 5 * 1024 * 1024
+    )) {
+      error('Imagem inválida', 'Escolha um arquivo de imagem com até 5 MB.');
+      return;
+    }
+
+    let uploadedCover: ReturnType<typeof ref> | null = null;
+    let courseSaved = false;
     try {
       setIsSubmitting(true);
       const newCourseId = `course-${Date.now()}`;
+      let coverImageUrl = courseCoverImageUrl.trim() || null;
+      if (courseCoverFile) {
+        const extension = courseCoverFile.name.match(/\.[a-zA-Z0-9]+$/)?.[0] || '';
+        uploadedCover = ref(storage, `course-covers/${teacherId}/${newCourseId}${extension}`);
+        await uploadBytes(uploadedCover, courseCoverFile, { contentType: courseCoverFile.type });
+        coverImageUrl = await getDownloadURL(uploadedCover);
+      }
       const newCourse: Course = {
         id: newCourseId,
         title: courseTitle,
@@ -133,6 +153,7 @@ export const TeacherCoursesView: React.FC = () => {
         teacherId,
         status: 'published',
         visibility: courseVisibility,
+        coverImageUrl,
         level: courseLevel,
         modulesCount: 0,
         lessonsCount: 0,
@@ -145,6 +166,7 @@ export const TeacherCoursesView: React.FC = () => {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      courseSaved = true;
 
       // Audit Log
       await setDoc(doc(db, 'auditLogs', `log-${Date.now()}`), {
@@ -161,9 +183,18 @@ export const TeacherCoursesView: React.FC = () => {
       setIsCourseModalOpen(false);
       setCourseTitle('');
       setCourseDesc('');
+      setCourseCoverImageUrl('');
+      setCourseCoverFile(null);
       selectCourse(newCourse);
       success('Curso criado com sucesso!', 'Agora você pode adicionar módulos e lições.');
     } catch (err) {
+      if (uploadedCover && !courseSaved) {
+        try {
+          await deleteObject(uploadedCover);
+        } catch (cleanupError) {
+          console.warn('Could not remove an unused course cover upload:', cleanupError);
+        }
+      }
       error('Falha ao criar curso', String(err));
     } finally {
       setIsSubmitting(false);
@@ -223,7 +254,8 @@ export const TeacherCoursesView: React.FC = () => {
         status: 'published',
         visibility: 'all_my_students',
         estimatedDuration: Number(lessonDuration),
-        videoUrl: lessonContentType === 'video' ? lessonVideoUrl : undefined,
+        // O Firestore recusa campos undefined.
+        ...(lessonContentType === 'video' && { videoUrl: lessonVideoUrl }),
         contentText: lessonText,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -303,6 +335,13 @@ export const TeacherCoursesView: React.FC = () => {
                     : 'border-slate-200 bg-white hover:border-slate-300'
                 }`}
               >
+                {c.coverImageUrl ? (
+                  <img src={c.coverImageUrl} alt="" className="mb-3 h-28 w-full rounded-lg object-cover" />
+                ) : (
+                  <div className="mb-3 flex h-28 items-center justify-center rounded-lg bg-gradient-to-br from-blue-100 to-indigo-100">
+                    <BookOpen className="h-8 w-8 text-blue-500" />
+                  </div>
+                )}
                 <div className="flex items-center justify-between mb-1.5">
                   <Badge variant={c.status === 'published' ? 'emerald' : 'amber'} size="sm">
                     {c.status === 'published' ? 'Publicado' : 'Rascunho'}
@@ -445,6 +484,27 @@ export const TeacherCoursesView: React.FC = () => {
             onChange={(e) => setCourseTitle(e.target.value)}
             required
           />
+          <Input
+            label="Imagem de capa (URL)"
+            type="url"
+            placeholder="https://.../imagem.jpg"
+            value={courseCoverImageUrl}
+            onChange={(e) => setCourseCoverImageUrl(e.target.value)}
+          />
+          <label className="block text-xs font-semibold text-slate-700">
+            Ou envie uma imagem (PNG, JPG, WebP ou GIF; até 5 MB)
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={(event) => setCourseCoverFile(event.target.files?.[0] || null)}
+              className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-xs font-normal"
+            />
+            {courseCoverFile && (
+              <span className="mt-1 block font-normal text-slate-500">
+                Selecionada: {courseCoverFile.name}
+              </span>
+            )}
+          </label>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Descrição Pedagógica</label>
             <textarea

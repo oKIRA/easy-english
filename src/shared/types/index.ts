@@ -65,6 +65,7 @@ export interface Course {
   status: 'draft' | 'published' | 'archived';
   visibility: 'enrolled_only' | 'all_my_students' | 'public';
   coverAssetId?: string | null;
+  coverImageUrl?: string | null;
   level: string;
   modulesCount?: number;
   lessonsCount?: number;
@@ -120,6 +121,26 @@ export interface LearningAsset {
   updatedAt: string;
 }
 
+export interface StudentMaterial {
+  id: string;
+  studentId: string;
+  teacherId: string;
+  title: string;
+  description?: string;
+  assetType: LearningAsset['assetType'];
+  externalUrl: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudentFeedback {
+  id: string;
+  studentId: string;
+  teacherId: string;
+  content: string;
+  createdAt: string;
+}
+
 export interface AssessmentQuestion {
   id: string;
   prompt: string;
@@ -171,6 +192,7 @@ export interface AvailabilitySlot {
   timezone: string;
   status: 'available' | 'booked' | 'blocked';
   recurrenceGroupId?: string;
+  bookingId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -184,9 +206,17 @@ export interface Booking {
   endAt: string;
   timezone: string;
   status: 'pending' | 'confirmed' | 'cancelled' | 'completed' | 'failed';
+  rescheduledAt?: string | null;
+  rescheduledFromAt?: string | null;
+  googleCalendarEventId?: string | null;
+  studentGoogleCalendarEventId?: string | null;
+  studentCalendarSyncStatus?: 'synced' | 'pending' | 'failed';
   zoomMeetingId?: string | null;
   zoomJoinUrl?: string | null;
   zoomStartUrl?: string | null;
+  meetUrl?: string | null;
+  slotId?: string | null;
+  emailStatus?: 'sent' | 'pending' | 'failed' | 'not_connected';
   calendarSyncStatus: 'synced' | 'pending' | 'failed' | 'not_connected';
   notes?: string;
   idempotencyKey: string;
@@ -258,4 +288,11 @@ export interface AuditLog {
   targetUserId?: string;
   metadata?: Record<string, unknown>;
   createdAt: string;
+}
+
+export interface DashboardItem {
+  id: string;
+  section: string;
+  title: string;
+  url?: string;
 }

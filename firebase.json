@@ -14,10 +14,31 @@
     ]
   },
   "firestore": {
+    "database": "ai-studio-fluentlyplatafor-d7e5d02c-1db0-45e7-a1ca-653dfda9c1be",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
   "storage": {
     "rules": "storage.rules"
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        "test",
+        "*.log"
+      ]
+    }
+  ],
+  "emulators": {
+    "firestore": {
+      "port": 8085
+    },
+    "ui": {
+      "enabled": false
+    },
+    "singleProjectMode": true
   }
 }

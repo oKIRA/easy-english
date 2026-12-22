@@ -1,64 +1,31 @@
-# Guia de Publicação e Hospedagem no Firebase Hosting — Easy English
+# Publicação no Firebase Hosting — Easy English
 
-Este guia descreve os passos para publicar e hospedar a plataforma **Easy English** no projeto Firebase **`easy-english-4c948`**.
+A aplicação está configurada para o projeto Firebase `project-0b7fa24f-789e-42eb-980`.
 
----
+## Publicar somente o site
 
-## 1. Configuração do Projeto Firebase
-
-As credenciais do seu aplicativo web já foram configuradas no código em `src/infrastructure/firebase/firebase.ts` e `src/infrastructure/firebase/firebaseConfig.ts`:
-
-```javascript
-const firebaseConfig = {
-  apiKey: "AIzaSyACiYLFSmyHlGHADc6ippiJJScR7Et0t_0",
-  authDomain: "easy-english-4c948.firebaseapp.com",
-  projectId: "easy-english-4c948",
-  storageBucket: "easy-english-4c948.firebasestorage.app",
-  messagingSenderId: "223346557736",
-  appId: "1:223346557736:web:f6d4bbb26f8460f85cc61d",
-  measurementId: "G-ETRQNFWXCP"
-};
-```
-
----
-
-## 2. Passos para Hospedar no Firebase Hosting
-
-### Passo 1: Instalar o Firebase CLI (caso ainda não possua)
-```bash
-npm install -g firebase-tools
-```
-
-### Passo 2: Fazer Login na sua conta Google
-```bash
-firebase login
-```
-
-### Passo 3: Selecionar o Projeto `easy-english-4c948`
-```bash
-firebase use easy-english-4c948
-```
-
-### Passo 4: Gerar a Versão de Produção (Build)
-```bash
+```powershell
 npm run build
-```
-Isso compilará todos os arquivos estáticos otimizados para a pasta `dist/`.
-
-### Passo 5: Fazer o Deploy para o Firebase Hosting
-```bash
-firebase deploy --only hosting
+firebase deploy --only hosting --project project-0b7fa24f-789e-42eb-980
 ```
 
-Se desejar fazer deploy também das regras do Firestore e Storage:
-```bash
-firebase deploy
+O endereço será:
+
+- https://project-0b7fa24f-789e-42eb-980.web.app
+
+## Publicar o site e as regras Firebase
+
+Após conferir as regras de Firestore e Storage para os dados existentes no projeto:
+
+```powershell
+npm run build
+firebase deploy --project project-0b7fa24f-789e-42eb-980
 ```
 
----
+## Antes de liberar o login
 
-## 3. URLs do Aplicativo Hospedado
-
-Após a conclusão do deploy, o aplicativo estará acessível publicamente em:
-- **Domínio Principal:** `https://easy-english-4c948.web.app`
-- **Domínio Alternativo:** `https://easy-english-4c948.firebaseapp.com`
+- Habilite o provedor Google em Firebase Console → Authentication → Sign-in method.
+- Adicione `project-0b7fa24f-789e-42eb-980.web.app` e
+  `project-0b7fa24f-789e-42eb-980.firebaseapp.com` aos domínios autorizados do Authentication.
+- Confirme a configuração da tela de consentimento OAuth e, se estiver em modo de teste, inclua as contas de teste.
+- As contas do projeto Firebase anterior não são transferidas automaticamente. A migração de dados foi pausada; este destino tem dados Firestore próprios.

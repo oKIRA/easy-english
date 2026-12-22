@@ -1,14 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import {
   Award,
-  Plus,
   CheckCircle2,
   Clock,
   Edit2,
   FileCheck,
   UserCheck,
   HelpCircle,
-  Trash2,
 } from 'lucide-react';
 import {
   collection,
@@ -23,7 +21,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
-import { Assessment, AssessmentResult, AssessmentQuestion } from '../../shared/types';
+import { Assessment, AssessmentResult } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
 import { Card, CardHeader } from '../../shared/design-system/Card';
@@ -31,22 +29,17 @@ import { Modal } from '../../shared/design-system/Modal';
 import { Input } from '../../shared/design-system/Input';
 import { Tabs } from '../../shared/design-system/Tabs';
 import { useToast } from '../../shared/design-system/Toast';
+import { TeacherDashboards } from '../dashboard/TeacherDashboards';
 
 export const TeacherAssessmentsView: React.FC = () => {
   const { currentUser } = useAuth();
   const teacherId = currentUser!.uid;
 
-  const [activeTab, setActiveTab] = useState<'assessments' | 'submissions'>('submissions');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'assessments' | 'submissions'>('dashboard');
   const [assessments, setAssessments] = useState<Assessment[]>([]);
   const [results, setResults] = useState<AssessmentResult[]>([]);
   const [studentNames, setStudentNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
-
-  // New Assessment modal
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [questions, setQuestions] = useState<AssessmentQuestion[]>(() => [createQuestion()]);
 
   // Grade Modal
   const [selectedResult, setSelectedResult] = useState<AssessmentResult | null>(null);
@@ -55,17 +48,6 @@ export const TeacherAssessmentsView: React.FC = () => {
   const [isGrading, setIsGrading] = useState(false);
 
   const { success, error } = useToast();
-
-  function createQuestion(): AssessmentQuestion {
-    return {
-      id: `question-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      prompt: '',
-      type: 'multiple_choice',
-      options: ['', ''],
-      correctAnswer: '',
-      points: 1,
-    };
-  }
 
   const loadAssessmentsData = async () => {
     try {
@@ -112,60 +94,6 @@ export const TeacherAssessmentsView: React.FC = () => {
   useEffect(() => {
     loadAssessmentsData();
   }, [teacherId]);
-
-  const handleCreateAssessment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (questions.some((question) => !question.correctAnswer || !question.options?.includes(question.correctAnswer))) {
-      error('Selecione a alternativa correta de cada pergunta.');
-      return;
-    }
-
-    try {
-      const assessmentId = `eval-${Date.now()}`;
-      const maxScore = questions.reduce((total, question) => total + question.points, 0);
-
-      const newEval: Assessment = {
-        id: assessmentId,
-        teacherId,
-        title,
-        description,
-        assessmentType: 'quiz',
-        maxScore,
-        passingScore: Math.ceil(maxScore * 0.7),
-        questions,
-        status: 'published',
-        dueAt: new Date(Date.now() + 14 * 86400000).toISOString(),
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-
-      await setDoc(doc(db, 'assessments', assessmentId), {
-        ...newEval,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      // Audit Log
-      await setDoc(doc(db, 'auditLogs', `log-${Date.now()}`), {
-        actorId: teacherId,
-        actorName: currentUser?.name || 'Professor',
-        action: 'CREATE_ASSESSMENT',
-        entityType: 'assessments',
-        entityId: assessmentId,
-        metadata: { title, questionCount: questions.length },
-        createdAt: new Date().toISOString(),
-      });
-
-      setAssessments((prev) => [newEval, ...prev]);
-      setIsModalOpen(false);
-      setTitle('');
-      setDescription('');
-      setQuestions(() => [createQuestion()]);
-      success('Avaliação criada e disponibilizada aos alunos!');
-    } catch (err) {
-      error('Falha ao criar avaliação', String(err));
-    }
-  };
 
   const handleSaveGrade = async () => {
     if (!selectedResult) return;
@@ -233,28 +161,24 @@ export const TeacherAssessmentsView: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Avaliações, Quizzes & Devolutivas</h1>
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Dashboard dos alunos</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Crie testes práticos, analise envios dos alunos e atribua notas e feedbacks pedagógicos detalhados.
+            Monte o dashboard de cada aluno e acompanhe o que ele já fez.
           </p>
         </div>
-        <Button
-          size="sm"
-          onClick={() => setIsModalOpen(true)}
-          leftIcon={<Plus className="w-3.5 h-3.5" />}
-        >
-          Nova Avaliação
-        </Button>
       </div>
 
       <Tabs
         activeTab={activeTab}
         onChange={(tabId) => setActiveTab(tabId as any)}
         tabs={[
+          { id: 'dashboard', label: 'Dashboard do aluno' },
           { id: 'submissions', label: 'Envios de Alunos & Correções', badge: results.length },
           { id: 'assessments', label: 'Avaliações Criadas', badge: assessments.length },
         ]}
       />
+
+      {activeTab === 'dashboard' && <TeacherDashboards />}
 
       {/* Tab 1: Submissions */}
       {activeTab === 'submissions' && (
@@ -351,195 +275,6 @@ export const TeacherAssessmentsView: React.FC = () => {
           ))}
         </div>
       )}
-
-      {/* Modal: New Assessment */}
-      <Modal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        title="Criar novo quiz"
-        description="Escreva suas perguntas, personalize as alternativas e marque a resposta correta."
-        maxWidth="3xl"
-      >
-        <form onSubmit={handleCreateAssessment} className="space-y-5 text-xs">
-          <Input
-            label="Título do quiz"
-            placeholder="Ex.: Revisão da Unidade 2"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            required
-          />
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Orientações para o aluno</label>
-            <textarea
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Explique o que o aluno precisa saber antes de responder."
-              className="w-full rounded-lg border border-slate-300 p-2 text-xs"
-              required
-            />
-          </div>
-
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <h4 className="font-bold text-slate-900">Perguntas e alternativas</h4>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Adicione quantas perguntas precisar. Cada pergunta pode ter seu próprio número de alternativas.
-                </p>
-              </div>
-              <span className="rounded-lg bg-blue-50 px-3 py-2 font-semibold text-blue-800">
-                Pontuação total: {questions.reduce((total, question) => total + question.points, 0)}
-              </span>
-            </div>
-
-            {questions.map((question, questionIndex) => (
-              <section key={question.id} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <h5 className="font-bold text-slate-800">Pergunta {questionIndex + 1}</h5>
-                  <div className="flex items-center gap-2">
-                    <label htmlFor={`${question.id}-points`} className="text-[11px] font-medium text-slate-600">
-                      Pontos
-                    </label>
-                    <input
-                      id={`${question.id}-points`}
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={question.points}
-                      onChange={(event) => {
-                        const points = Math.max(1, Number(event.target.value) || 1);
-                        setQuestions((current) =>
-                          current.map((item) => item.id === question.id ? { ...item, points } : item)
-                        );
-                      }}
-                      className="w-20 rounded-lg border border-slate-300 bg-white p-2 text-xs"
-                      aria-label={`Pontos da pergunta ${questionIndex + 1}`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setQuestions((current) => current.filter((item) => item.id !== question.id))}
-                      disabled={questions.length === 1}
-                      className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40"
-                      aria-label={`Remover pergunta ${questionIndex + 1}`}
-                      title="Remover pergunta"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <textarea
-                  rows={2}
-                  value={question.prompt}
-                  onChange={(event) =>
-                    setQuestions((current) =>
-                      current.map((item) => item.id === question.id ? { ...item, prompt: event.target.value } : item)
-                    )
-                  }
-                  placeholder="Digite o enunciado da pergunta"
-                  aria-label={`Enunciado da pergunta ${questionIndex + 1}`}
-                  className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs"
-                  required
-                />
-
-                <fieldset className="space-y-2">
-                  <legend className="text-[11px] font-semibold text-slate-700">
-                    Alternativas <span className="font-normal text-slate-500">(selecione a resposta correta)</span>
-                  </legend>
-                  {question.options?.map((option, optionIndex) => (
-                    <div key={`${question.id}-option-${optionIndex}`} className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name={`${question.id}-correct`}
-                        checked={Boolean(option) && question.correctAnswer === option}
-                        onChange={() =>
-                          setQuestions((current) =>
-                            current.map((item) =>
-                              item.id === question.id ? { ...item, correctAnswer: option } : item
-                            )
-                          )
-                        }
-                        aria-label={`Marcar alternativa ${optionIndex + 1} como correta`}
-                        required={!question.correctAnswer}
-                        className="h-4 w-4 accent-blue-600"
-                      />
-                      <input
-                        type="text"
-                        value={option}
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          setQuestions((current) =>
-                            current.map((item) => {
-                              if (item.id !== question.id) return item;
-                              const options = [...(item.options || [])];
-                              const previousValue = options[optionIndex];
-                              options[optionIndex] = value;
-                              return {
-                                ...item,
-                                options,
-                                correctAnswer: item.correctAnswer === previousValue && previousValue ? value : item.correctAnswer,
-                              };
-                            })
-                          );
-                        }}
-                        placeholder={`Alternativa ${optionIndex + 1}`}
-                        aria-label={`Alternativa ${optionIndex + 1} da pergunta ${questionIndex + 1}`}
-                        className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white p-2 text-xs"
-                        required
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setQuestions((current) =>
-                            current.map((item) => {
-                              if (item.id !== question.id || !item.options) return item;
-                              const options = item.options.filter((_, index) => index !== optionIndex);
-                              const correctAnswer = item.correctAnswer === option ? options[0] || '' : item.correctAnswer;
-                              return { ...item, options, correctAnswer };
-                            })
-                          )
-                        }
-                        disabled={(question.options?.length || 0) <= 2}
-                        className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40"
-                        aria-label={`Remover alternativa ${optionIndex + 1}`}
-                        title="Remover alternativa"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setQuestions((current) =>
-                        current.map((item) =>
-                          item.id === question.id ? { ...item, options: [...(item.options || []), ''] } : item
-                        )
-                      )
-                    }
-                    className="rounded-lg px-2 py-1.5 font-semibold text-blue-700 transition-colors hover:bg-blue-50"
-                  >
-                    + Adicionar alternativa
-                  </button>
-                </fieldset>
-              </section>
-            ))}
-
-            <Button type="button" variant="outline" onClick={() => setQuestions((current) => [...current, createQuestion()])}>
-              + Adicionar pergunta
-            </Button>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="ghost" type="button" onClick={() => setIsModalOpen(false)}>
-              Cancelar
-            </Button>
-            <Button type="submit">Publicar quiz</Button>
-          </div>
-        </form>
-      </Modal>
 
       {/* Modal: Grade Submission */}
       <Modal

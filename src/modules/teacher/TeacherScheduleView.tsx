@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Calendar as CalendarIcon,
   Clock,
@@ -8,139 +8,113 @@ import {
   XCircle,
   CalendarCheck,
   Trash2,
-  ExternalLink,
+  Lock,
+  Unlock,
 } from 'lucide-react';
-import {
-  collection,
-  getDoc,
-  getDocs,
-  doc,
-  setDoc,
-  deleteDoc,
-  updateDoc,
-  query,
-  where,
-  serverTimestamp,
-} from 'firebase/firestore';
+import { collection, doc, deleteDoc, updateDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
 import { AvailabilitySlot, Booking } from '../../shared/types';
+import { cancelBooking, errorText, rescheduleBooking } from '../../services/schedulingService';
 import { Button } from '../../shared/design-system/Button';
-import { Card, CardHeader } from '../../shared/design-system/Card';
+import { Card } from '../../shared/design-system/Card';
 import { Badge } from '../../shared/design-system/Badge';
 import { Modal } from '../../shared/design-system/Modal';
+import { Input } from '../../shared/design-system/Input';
 import { useToast } from '../../shared/design-system/Toast';
+import { useTeacherAgenda } from './useTeacherAgenda';
+import { bookingColor, bookingStatusLabel, isLessonDone, TeacherWeekCalendar } from './TeacherWeekCalendar';
+import { buildSlots } from './slotPlanner';
+
+const localDate = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
 export const TeacherScheduleView: React.FC = () => {
   const { currentUser } = useAuth();
   const teacherId = currentUser?.uid || '';
 
-  const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [studentNames, setStudentNames] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
+  const agenda = useTeacherAgenda(teacherId);
+  const { bookings, studentNames } = agenda;
+  const slots = agenda.slots.filter((slot) => new Date(slot.endAt).getTime() > Date.now());
+  const [rescheduleTarget, setRescheduleTarget] = useState<Booking | null>(null);
+  const [rescheduledStart, setRescheduledStart] = useState('');
+  const [isRescheduling, setIsRescheduling] = useState(false);
 
   // New slot modal
   const [isSlotModalOpen, setIsSlotModalOpen] = useState(false);
   const [slotDate, setSlotDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 2);
-    return d.toISOString().split('T')[0];
+    return localDate(d);
   });
   const [slotTime, setSlotTime] = useState('14:00');
+  const [slotEndTime, setSlotEndTime] = useState('18:00');
   const [slotDuration, setSlotDuration] = useState(45);
+  const [slotWeeks, setSlotWeeks] = useState(1);
+  const [isSavingSlots, setIsSavingSlots] = useState(false);
 
   const { success, error } = useToast();
-
-  const loadScheduleData = async () => {
-    if (!teacherId) return;
-    try {
-      setLoading(true);
-      // 1. Slots
-      const sSnap = await getDocs(
-        query(collection(db, 'availabilitySlots'), where('teacherId', '==', teacherId))
-      );
-      const sList: AvailabilitySlot[] = [];
-      sSnap.forEach((d) => sList.push({ id: d.id, ...d.data() } as AvailabilitySlot));
-      sList.sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
-      setSlots(sList);
-
-      // 2. Bookings
-      const bSnap = await getDocs(
-        query(collection(db, 'bookings'), where('teacherId', '==', teacherId))
-      );
-      const bList: Booking[] = [];
-      bSnap.forEach((d) => bList.push({ id: d.id, ...d.data() } as Booking));
-      bList.sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
-      setBookings(bList);
-      const relSnap = await getDocs(query(
-        collection(db, 'teacherStudentRelationships'),
-        where('teacherId', '==', teacherId),
-        where('status', '==', 'active')
-      ));
-      const activeStudentIds = new Set(relSnap.docs.map((relationship) => relationship.data().studentId));
-      const bookingStudentIds = [...new Set(bList.map((booking) => booking.studentId))]
-        .filter((studentId) => activeStudentIds.has(studentId));
-      const studentSnapshots = await Promise.all(
-        bookingStudentIds.map((studentId) => getDoc(doc(db, 'users', studentId)))
-      );
-      const names: Record<string, string> = {};
-      studentSnapshots.forEach((student) => {
-        if (student.exists()) names[student.id] = String(student.data().name || '');
-      });
-      setStudentNames(names);
-    } catch (e) {
-      console.error('Failed to load teacher schedule:', e);
-      error('Falha ao carregar a agenda docente', String(e));
-    } finally {
-      setLoading(false);
-    }
+  const formatLocalDateTime = (date: Date) => {
+    const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return localDate.toISOString().slice(0, 16);
   };
-
-  useEffect(() => {
-    void loadScheduleData();
-  }, [teacherId]);
 
   const handleCreateSlot = async (e: React.FormEvent) => {
     e.preventDefault();
+    const planned = buildSlots({
+      date: slotDate, startTime: slotTime, endTime: slotEndTime, durationMinutes: slotDuration, weeks: slotWeeks,
+    });
+    if (!planned.length) {
+      error('Nenhum horário futuro cabe neste intervalo', 'Confira a data, o início, o fim e a duração da aula.');
+      return;
+    }
+    const occupied = [
+      ...agenda.slots,
+      ...bookings.filter((booking) => booking.status === 'confirmed' || booking.status === 'pending'),
+    ];
+    const fresh = planned.filter((slot) => !occupied.some((item) =>
+      new Date(slot.startAt) < new Date(item.endAt) && new Date(item.startAt) < new Date(slot.endAt)));
+    if (!fresh.length) {
+      error('Todos esses horários já estão na sua agenda');
+      return;
+    }
     try {
-      const [hours, minutes] = slotTime.split(':').map(Number);
-      const start = new Date(slotDate);
-      start.setHours(hours, minutes, 0, 0);
-
-      const end = new Date(start);
-      end.setMinutes(end.getMinutes() + Number(slotDuration));
-
-      const slotId = `slot-${Date.now()}`;
-      const newSlot: AvailabilitySlot = {
-        id: slotId,
-        teacherId,
-        startAt: start.toISOString(),
-        endAt: end.toISOString(),
-        timezone: 'America/Sao_Paulo',
-        status: 'available',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-
-      await setDoc(doc(db, 'availabilitySlots', slotId), {
-        ...newSlot,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      setIsSavingSlots(true);
+      const batch = writeBatch(db);
+      fresh.forEach((slot) => {
+        const reference = doc(collection(db, 'availabilitySlots'));
+        batch.set(reference, {
+          id: reference.id,
+          teacherId,
+          ...slot,
+          timezone: 'America/Sao_Paulo',
+          status: 'available',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       });
-
-      setSlots((prev) => [...prev, newSlot].sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()));
+      await batch.commit();
       setIsSlotModalOpen(false);
-      success('Horário de disponibilidade adicionado!');
+      const skipped = planned.length - fresh.length;
+      success(`${fresh.length} horário(s) publicado(s)`, skipped ? `${skipped} já existia(m) e foi(ram) ignorado(s).` : undefined);
     } catch (err) {
-      error('Falha ao adicionar horário');
+      error('Falha ao publicar horários', errorText(err));
+    } finally {
+      setIsSavingSlots(false);
+    }
+  };
+
+  const handleToggleSlot = async (slot: AvailabilitySlot) => {
+    try {
+      await agenda.toggleSlot(slot);
+      success(slot.status === 'blocked' ? 'Horário liberado para os alunos' : 'Horário bloqueado');
+    } catch (err) {
+      error('Não foi possível alterar o horário', errorText(err));
     }
   };
 
   const handleDeleteSlot = async (slotId: string) => {
     try {
       await deleteDoc(doc(db, 'availabilitySlots', slotId));
-      setSlots((prev) => prev.filter((s) => s.id !== slotId));
       success('Horário removido com sucesso.');
     } catch {
       error('Erro ao excluir horário');
@@ -149,17 +123,47 @@ export const TeacherScheduleView: React.FC = () => {
 
   const handleCompleteBooking = async (bookingId: string) => {
     try {
-      await updateDoc(doc(db, 'bookings', bookingId), {
-        status: 'completed',
-        updatedAt: serverTimestamp(),
-      });
-      setBookings((prev) =>
-        prev.map((b) => (b.id === bookingId ? { ...b, status: 'completed' } : b))
-      );
+      await updateDoc(doc(db, 'bookings', bookingId), { status: 'completed', updatedAt: serverTimestamp() });
       success('Aula marcada como concluída!');
     } catch {
       error('Erro ao atualizar aula');
     }
+  };
+
+  const handleCancelBooking = async (booking: Booking) => {
+    if (!window.confirm('Cancelar esta aula? O aluno será avisado e o horário ficará bloqueado.')) return;
+    try {
+      await cancelBooking({ bookingId: booking.id });
+      success('Aula cancelada', 'O horário ficou bloqueado. Libere-o na agenda se quiser oferecê-lo de novo.');
+    } catch (cancelError) {
+      error('Não foi possível cancelar a aula', errorText(cancelError));
+    }
+  };
+
+  const openReschedule = (booking: Booking) => {
+    setRescheduleTarget(booking);
+    setRescheduledStart(formatLocalDateTime(new Date(booking.startAt)));
+  };
+
+  const handleRescheduleBooking = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!rescheduleTarget || !rescheduledStart) return;
+    try {
+      setIsRescheduling(true);
+      await rescheduleBooking({ bookingId: rescheduleTarget.id, startAt: new Date(rescheduledStart).toISOString() });
+      setRescheduleTarget(null);
+      success('Aula remarcada', 'Com a conta Google conectada, o evento é atualizado e vocês dois recebem um e-mail.');
+    } catch (rescheduleError) {
+      error('Não foi possível remarcar a aula', errorText(rescheduleError));
+    } finally {
+      setIsRescheduling(false);
+    }
+  };
+
+  const openRoom = (booking: Booking) => {
+    const roomUrl = booking.zoomStartUrl || booking.zoomJoinUrl || booking.meetUrl;
+    if (roomUrl) window.open(roomUrl, '_blank', 'noopener,noreferrer');
+    else error('Esta aula ainda não tem uma sala de vídeo.', 'Conecte sua conta Google ou configure o Zoom.');
   };
 
   return (
@@ -169,7 +173,7 @@ export const TeacherScheduleView: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">Disponibilidade & Agenda de Aulas</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Configure horários em que você aceita reservas e gerencie as aulas confirmadas com link Zoom.
+            Configure horários em que você aceita reservas e gerencie as aulas confirmadas.
           </p>
         </div>
         <Button
@@ -177,9 +181,27 @@ export const TeacherScheduleView: React.FC = () => {
           onClick={() => setIsSlotModalOpen(true)}
           leftIcon={<Plus className="w-3.5 h-3.5" />}
         >
-          Novo Horário Disponível
+          Publicar Horários
         </Button>
       </div>
+
+      <TeacherWeekCalendar agenda={agenda} renderBookingActions={(booking) => (
+        (booking.status === 'confirmed' || booking.status === 'pending') && (
+          <div className="mt-1 flex gap-1">
+            {([
+              ['Iniciar aula', Video, () => openRoom(booking)],
+              ['Marcar aula como realizada', CheckCircle2, () => void handleCompleteBooking(booking.id)],
+              ['Remarcar aula', CalendarIcon, () => openReschedule(booking)],
+              ['Cancelar aula', XCircle, () => void handleCancelBooking(booking)],
+            ] as const).map(([label, Icon, onClick]) => (
+              <button key={label} type="button" title={label} aria-label={label} onClick={onClick}
+                className="rounded bg-white/80 p-1 hover:bg-white">
+                <Icon className="h-3 w-3" />
+              </button>
+            ))}
+          </div>
+        )
+      )} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Confirmed Bookings */}
@@ -191,7 +213,7 @@ export const TeacherScheduleView: React.FC = () => {
           <div className="space-y-3">
             {bookings.length > 0 ? (
               bookings.map((b) => (
-                <Card key={b.id} className="border-l-4 border-l-blue-600">
+                <Card key={b.id} className={`border-l-4 ${bookingColor(b).split(' ')[0]}`}>
                   <div className="flex items-start justify-between">
                     <div>
                       <div className="flex items-center gap-2">
@@ -202,8 +224,10 @@ export const TeacherScheduleView: React.FC = () => {
                             month: 'short',
                           })}
                         </span>
-                        <Badge variant={b.status === 'confirmed' ? 'emerald' : 'slate'} size="sm">
-                          {b.status === 'confirmed' ? 'Confirmada' : b.status}
+                        <Badge
+                          variant={b.status === 'cancelled' ? 'slate' : isLessonDone(b) ? 'rose' : 'amber'}
+                          size="sm">
+                          {bookingStatusLabel(b)}
                         </Badge>
                       </div>
                       <p className="text-sm font-semibold text-blue-700 mt-1">
@@ -214,32 +238,41 @@ export const TeacherScheduleView: React.FC = () => {
                         Aluno: {studentNames[b.studentId] || 'Aluno'}
                       </p>
                       {b.notes && <p className="text-[11px] text-slate-400 italic mt-0.5">{b.notes}</p>}
+                      {(b.emailStatus === 'failed' || b.calendarSyncStatus === 'failed') && (
+                        <p className="mt-0.5 text-[11px] text-rose-600">
+                          Falha ao avisar pelo Google. Use “Sincronizar pendentes” em Integrações.
+                        </p>
+                      )}
                     </div>
 
                     <div className="text-right">
-                      {b.status === 'confirmed' && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleCompleteBooking(b.id)}
-                          className="text-[11px]"
-                        >
-                          Concluir
+                      {(b.status === 'confirmed' || b.status === 'pending') && <div className="flex flex-col gap-1">
+                        <Button size="sm" variant="ghost" onClick={() => openRoom(b)} className="text-[11px]">
+                          Iniciar aula
                         </Button>
-                      )}
+                        <Button size="sm" variant="ghost" onClick={() => void handleCompleteBooking(b.id)} className="text-[11px]">
+                          Concluída
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => openReschedule(b)} className="text-[11px]">
+                          Remarcar
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => void handleCancelBooking(b)} className="text-[11px] text-rose-600">
+                          Cancelar
+                        </Button>
+                      </div>}
                     </div>
                   </div>
 
-                  {b.zoomJoinUrl && (
+                  {(b.zoomJoinUrl || b.meetUrl) && (
                     <div className="pt-3 border-t border-slate-100 mt-3 flex items-center justify-between text-xs">
-                      <span className="text-[11px] font-mono text-slate-500">ID: {b.zoomMeetingId || 'Zoom'}</span>
+                      <span className="text-[11px] font-mono text-slate-500">{b.zoomJoinUrl ? `ID: ${b.zoomMeetingId || 'Zoom'}` : 'Google Meet'}</span>
                       <a
-                        href={b.zoomJoinUrl}
+                        href={b.zoomJoinUrl || b.meetUrl || undefined}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold transition-colors"
                       >
-                        <Video className="w-3.5 h-3.5" /> Abrir Sala Zoom
+                        <Video className="w-3.5 h-3.5" /> Abrir sala
                       </a>
                     </div>
                   )}
@@ -286,9 +319,18 @@ export const TeacherScheduleView: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-3">
-                    <Badge variant={s.status === 'booked' ? 'amber' : 'emerald'} size="sm">
-                      {s.status === 'booked' ? 'Reservado' : 'Disponível'}
+                    <Badge variant={s.status === 'booked' ? 'amber' : s.status === 'blocked' ? 'slate' : 'emerald'} size="sm">
+                      {s.status === 'booked' ? 'Reservado' : s.status === 'blocked' ? 'Bloqueado' : 'Disponível'}
                     </Badge>
+                    {s.status !== 'booked' && (
+                      <button
+                        onClick={() => void handleToggleSlot(s)}
+                        className="p-1 rounded text-slate-400 hover:text-blue-600 transition-colors"
+                        title={s.status === 'blocked' ? 'Liberar horário' : 'Bloquear horário'}
+                      >
+                        {s.status === 'blocked' ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                      </button>
+                    )}
                     {s.status !== 'booked' && (
                       <button
                         onClick={() => handleDeleteSlot(s.id)}
@@ -303,7 +345,7 @@ export const TeacherScheduleView: React.FC = () => {
               ))
             ) : (
               <Card className="text-center py-12 text-slate-400 text-xs">
-                Nenhum slot cadastrado. Clique em "Novo Horário Disponível" para abrir sua agenda.
+                Nenhum slot cadastrado. Clique em "Publicar Horários" para abrir sua agenda.
               </Card>
             )}
           </div>
@@ -314,8 +356,8 @@ export const TeacherScheduleView: React.FC = () => {
       <Modal
         isOpen={isSlotModalOpen}
         onClose={() => setIsSlotModalOpen(false)}
-        title="Disponibilizar Horário na Agenda"
-        description="Seus alunos vinculados poderão reservar aulas neste intervalo."
+        title="Publicar horários na agenda"
+        description="O intervalo será dividido em aulas que seus alunos vinculados poderão reservar."
       >
         <form onSubmit={handleCreateSlot} className="space-y-4 text-xs">
           <div>
@@ -330,6 +372,10 @@ export const TeacherScheduleView: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-2 gap-3">
+            <Input label="Fim do intervalo" type="time" value={slotEndTime}
+              onChange={(e) => setSlotEndTime(e.target.value)} required />
+            <Input label="Repetir por quantas semanas" type="number" min={1} max={12} value={slotWeeks}
+              onChange={(e) => setSlotWeeks(Number(e.target.value))} required />
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Horário de Início</label>
               <input
@@ -358,7 +404,19 @@ export const TeacherScheduleView: React.FC = () => {
             <Button variant="ghost" type="button" onClick={() => setIsSlotModalOpen(false)}>
               Cancelar
             </Button>
-            <Button type="submit">Salvar Horário</Button>
+            <Button type="submit" isLoading={isSavingSlots}>Publicar</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={Boolean(rescheduleTarget)} onClose={() => setRescheduleTarget(null)}
+        title="Remarcar aula" description="A nova data será registrada e o evento ficará marcado como remarcado.">
+        <form onSubmit={handleRescheduleBooking} className="space-y-4">
+          <Input label="Nova data e horário" type="datetime-local" value={rescheduledStart}
+            onChange={(event) => setRescheduledStart(event.target.value)} required />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setRescheduleTarget(null)}>Cancelar</Button>
+            <Button type="submit" isLoading={isRescheduling}>Salvar novo horário</Button>
           </div>
         </form>
       </Modal>

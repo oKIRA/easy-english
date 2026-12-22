@@ -20,6 +20,9 @@ import { Card, CardHeader } from '../../shared/design-system/Card';
 import { Modal } from '../../shared/design-system/Modal';
 import { VideoPlayer } from '../../shared/design-system/VideoPlayer';
 import { DocumentViewer } from '../../shared/design-system/DocumentViewer';
+import { useToast } from '../../shared/design-system/Toast';
+import { errorText } from '../../services/schedulingService';
+import { lessonKey, useStudentProgress } from '../dashboard/studentProgress';
 
 export const StudentCoursesView: React.FC = () => {
   const { currentUser } = useAuth();
@@ -31,7 +34,8 @@ export const StudentCoursesView: React.FC = () => {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [activeLesson, setActiveLesson] = useState<Lesson | null>(null);
   const [assets, setAssets] = useState<LearningAsset[]>([]);
-  const [completedLessons, setCompletedLessons] = useState<Set<string>>(new Set());
+  const { done, setItemDone } = useStudentProgress(studentId || '');
+  const { error } = useToast();
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -111,7 +115,12 @@ export const StudentCoursesView: React.FC = () => {
       setLessons(lList);
 
       const aSnap = await getDocs(
-        query(collection(db, 'learningAssets'), where('courseId', '==', course.id))
+        query(
+          collection(db, 'learningAssets'),
+          where('courseId', '==', course.id),
+          where('teacherId', '==', course.teacherId),
+          where('status', '==', 'published')
+        )
       );
       const aList: LearningAsset[] = [];
       aSnap.forEach((d) => aList.push({ id: d.id, ...d.data() } as LearningAsset));
@@ -122,7 +131,9 @@ export const StudentCoursesView: React.FC = () => {
   };
 
   const handleLessonEnded = (lessonId: string) => {
-    setCompletedLessons((prev) => new Set([...prev, lessonId]));
+    if (done[lessonKey(lessonId)]) return;
+    setItemDone(lessonKey(lessonId), true)
+      .catch((saveError) => error('Não foi possível marcar a aula', errorText(saveError)));
   };
 
   return (
@@ -151,6 +162,13 @@ export const StudentCoursesView: React.FC = () => {
                     : 'border-slate-200 bg-white hover:border-slate-300'
                 }`}
               >
+                {c.coverImageUrl ? (
+                  <img src={c.coverImageUrl} alt="" className="mb-3 h-28 w-full rounded-lg object-cover" />
+                ) : (
+                  <div className="mb-3 flex h-28 items-center justify-center rounded-lg bg-gradient-to-br from-blue-100 to-indigo-100">
+                    <BookOpen className="h-8 w-8 text-blue-500" />
+                  </div>
+                )}
                 <div className="flex items-center justify-between mb-1.5">
                   <Badge variant="purple" size="sm">
                     {c.level}
@@ -191,7 +209,7 @@ export const StudentCoursesView: React.FC = () => {
 
                       <div className="p-3 space-y-2">
                         {moduleLessons.map((l) => {
-                          const isDone = completedLessons.has(l.id);
+                          const isDone = Boolean(done[lessonKey(l.id)]);
                           return (
                             <div
                               key={l.id}
@@ -304,13 +322,13 @@ export const StudentCoursesView: React.FC = () => {
 
             <div className="flex justify-end gap-2 pt-2">
               <Button
-                variant={completedLessons.has(activeLesson.id) ? 'outline' : 'primary'}
+                variant={Boolean(done[lessonKey(activeLesson.id)]) ? 'outline' : 'primary'}
                 onClick={() => {
                   handleLessonEnded(activeLesson.id);
                   setActiveLesson(null);
                 }}
               >
-                {completedLessons.has(activeLesson.id) ? 'Fechar Aula' : 'Marcar Aula como Concluída'}
+                {Boolean(done[lessonKey(activeLesson.id)]) ? 'Fechar Aula' : 'Marcar Aula como Concluída'}
               </Button>
             </div>
           </div>

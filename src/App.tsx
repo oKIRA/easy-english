@@ -18,6 +18,8 @@ import { RelationshipManagement } from './modules/admin/RelationshipManagement';
 import { StorageQuotaView } from './modules/admin/StorageQuotaView';
 import { AuditLogsView } from './modules/admin/AuditLogsView';
 
+import { AdminDataView } from './modules/admin/AdminDataView';
+
 // Teacher views
 import { TeacherOverview } from './modules/teacher/TeacherOverview';
 import { TeacherStudentsView } from './modules/teacher/TeacherStudentsView';
@@ -56,11 +58,13 @@ function MainAppShell() {
   const viewTitles: Record<string, string> = {
     overview: 'Visão geral',
     courses: activeRole === 'student' ? 'Meus estudos' : 'Cursos e Aulas',
-    notes: 'Materiais e Anotações',
-    assessments: 'Atividades e tarefas',
+    notes: activeRole === 'teacher' || activeRole === 'admin'
+      ? 'Área do Professor'
+      : 'Materiais e Anotações',
+    assessments: activeRole === 'student' ? 'Atividades e tarefas' : 'Dashboard dos alunos',
     schedule: 'Agenda',
     booking: 'Agenda',
-    progress: 'Progresso',
+    progress: 'Meu dashboard',
     my_teacher: 'Meu Professor Mentor',
     teachers: 'Professores',
     students: 'Alunos',
@@ -69,6 +73,7 @@ function MainAppShell() {
     storage: 'Cotas e armazenamento',
     media: 'Vídeos e gravação',
     audit: 'Logs de auditoria',
+    data: 'Excluir dados',
     settings: 'Configurações',
     integrations: 'Configurações e Integrações',
   };
@@ -95,9 +100,11 @@ function MainAppShell() {
         case 'relationships':
           return <RelationshipManagement />;
         case 'notes':
-          return <StudyNotesView />;
+          return <TeacherMaterialsView />;
         case 'storage':
           return <StorageQuotaView />;
+        case 'data':
+          return <AdminDataView />;
         case 'audit':
           return <AuditLogsView />;
         case 'settings':
@@ -116,7 +123,7 @@ function MainAppShell() {
         case 'courses':
           return <TeacherCoursesView />;
         case 'notes':
-          return <StudyNotesView />;
+          return <TeacherMaterialsView />;
         case 'media':
           return <TeacherMediaView />;
         case 'assessments':
@@ -247,7 +254,7 @@ function AuthScreen() {
             {authError}
             {authError.includes('Cloud Firestore') && (
               <a
-                href="https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=easy-english-4c948"
+                href="https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=project-0b7fa24f-789e-42eb-980"
                 target="_blank"
                 rel="noreferrer"
                 className="mt-2 block font-semibold underline"
@@ -347,7 +354,7 @@ function AuthScreen() {
 }
 
 function AppContent() {
-  const { currentUser, firebaseUser, isLoading } = useAuth();
+  const { currentUser, firebaseUser, isLoading, authError, signOut } = useAuth();
 
   if (isLoading) {
     return (
@@ -359,8 +366,29 @@ function AppContent() {
     );
   }
 
-  if (firebaseUser) {
+  if (firebaseUser && currentUser) {
     return <MainAppShell />;
+  }
+
+  if (firebaseUser) {
+    return (
+      <div className="app-backdrop flex items-center justify-center font-sans text-[#0F172A]">
+        <div className="app-window flex min-h-[min(560px,calc(100vh-24px))] w-full max-w-xl flex-col items-center justify-center gap-5 px-6 py-10 text-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-lg shadow-blue-600/20">
+            <GraduationCap className="h-7 w-7" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Conta autenticada</h1>
+            <p className="mt-2 max-w-md text-sm text-slate-600" role="alert">
+              {authError || 'Não foi possível carregar o perfil desta conta.'}
+            </p>
+          </div>
+          <Button onClick={() => void signOut()} leftIcon={<LogIn className="h-4 w-4" />}>
+            Sair e voltar ao login
+          </Button>
+        </div>
+      </div>
+    );
   }
 
   return <AuthScreen />;

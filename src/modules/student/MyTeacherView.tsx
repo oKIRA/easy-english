@@ -16,6 +16,8 @@ import { TeacherProfile, User } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
 import { Card, CardHeader } from '../../shared/design-system/Card';
 import { Badge } from '../../shared/design-system/Badge';
+import { LinkRequestList, usePendingLinkRequests } from '../../shared/components/LinkRequestList';
+import { TeacherDirectory } from './TeacherDirectory';
 
 export const MyTeacherView: React.FC<{ onNavigate: (viewId: string) => void }> = ({ onNavigate }) => {
   const { currentUser } = useAuth();
@@ -25,6 +27,8 @@ export const MyTeacherView: React.FC<{ onNavigate: (viewId: string) => void }> =
   const [profile, setProfile] = useState<TeacherProfile | null>(null);
   const [assignedDate, setAssignedDate] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
+  const requests = usePendingLinkRequests();
 
   useEffect(() => {
     async function loadMyTeacher() {
@@ -67,7 +71,7 @@ export const MyTeacherView: React.FC<{ onNavigate: (viewId: string) => void }> =
       }
     }
     loadMyTeacher();
-  }, [studentId]);
+  }, [studentId, reloadKey]);
 
   return (
     <div className="space-y-6 text-left">
@@ -76,7 +80,7 @@ export const MyTeacherView: React.FC<{ onNavigate: (viewId: string) => void }> =
         <div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">Meu Professor Mentor</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Plano pedagógico individualizado. Seu vínculo é gerenciado pela coordenação da instituição.
+            Plano pedagógico individualizado. Peça para ser aluno de um professor ou responda aos convites que receber.
           </p>
         </div>
         <Button
@@ -88,6 +92,8 @@ export const MyTeacherView: React.FC<{ onNavigate: (viewId: string) => void }> =
           Agendar aula
         </Button>
       </div>
+
+      <LinkRequestList requests={requests} onAccepted={() => setReloadKey((key) => key + 1)} />
 
       {teacher ? (
         <div className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/50 text-xs flex items-center justify-between gap-3">
@@ -108,7 +114,7 @@ export const MyTeacherView: React.FC<{ onNavigate: (viewId: string) => void }> =
       )}
 
       {/* Teacher Profile Card */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      {teacher && <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <Card className="md:col-span-2 space-y-5">
           <div className="flex flex-col sm:flex-row items-start gap-4">
             <div className="w-20 h-20 rounded-2xl bg-gradient-to-tr from-slate-900 via-blue-900 to-indigo-900 text-white flex items-center justify-center font-bold text-3xl shadow-lg shrink-0">
@@ -211,7 +217,9 @@ export const MyTeacherView: React.FC<{ onNavigate: (viewId: string) => void }> =
             </Button>
           </Card>
         </div>
-      </div>
+      </div>}
+
+      {!loading && <TeacherDirectory currentTeacherId={teacher?.uid} requests={requests} />}
     </div>
   );
 };

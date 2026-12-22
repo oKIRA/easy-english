@@ -11,18 +11,22 @@ import {
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
-import { LearningAsset } from '../../shared/types';
+import { LearningAsset, StudentFeedback, StudentMaterial } from '../../shared/types';
 import { Card } from '../../shared/design-system/Card';
 import { Badge } from '../../shared/design-system/Badge';
 import { Input } from '../../shared/design-system/Input';
+import { useToast } from '../../shared/design-system/Toast';
 
 export const StudentMaterialsView: React.FC = () => {
   const { currentUser } = useAuth();
   const studentId = currentUser?.uid;
 
   const [materials, setMaterials] = useState<LearningAsset[]>([]);
+  const [studentMaterials, setStudentMaterials] = useState<StudentMaterial[]>([]);
+  const [feedback, setFeedback] = useState<StudentFeedback[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const { error } = useToast();
 
   useEffect(() => {
     async function loadMaterials() {
@@ -46,32 +50,51 @@ export const StudentMaterialsView: React.FC = () => {
         const teacherId = relSnap.docs[0]?.data().teacherId as string | undefined;
         if (!teacherId) {
           setMaterials([]);
+          setStudentMaterials([]);
+          setFeedback([]);
           return;
         }
 
-        const snap = await getDocs(
-          query(
+        const [materialsSnapshot, studentMaterialsSnapshot, feedbackSnapshot] = await Promise.all([
+          getDocs(query(
             collection(db, 'learningAssets'),
             where('teacherId', '==', teacherId),
             where('status', '==', 'published')
-          )
-        );
-        const list: LearningAsset[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...d.data() } as LearningAsset));
-        setMaterials(list);
+          )),
+          getDocs(query(
+            collection(db, 'studentMaterials'),
+            where('teacherId', '==', teacherId),
+            where('studentId', '==', studentId)
+          )),
+          getDocs(query(collection(db, 'studentFeedback'), where('studentId', '==', studentId))),
+        ]);
+        setMaterials(materialsSnapshot.docs
+          .map((d) => ({ id: d.id, ...d.data() } as LearningAsset))
+          .filter((material) => !material.status || material.status === 'published'));
+        setStudentMaterials(studentMaterialsSnapshot.docs.map(
+          (d) => ({ id: d.id, ...d.data() } as StudentMaterial)
+        ));
+        setFeedback(feedbackSnapshot.docs.map(
+          (d) => ({ id: d.id, ...d.data() } as StudentFeedback)
+        ).sort((left, right) => right.createdAt.localeCompare(left.createdAt)));
       } catch (e) {
-        console.warn('Student materials fallback', e);
+        console.error('Failed to load student materials and feedback:', e);
+        error('Não foi possível carregar materiais e feedbacks', String(e));
       } finally {
         setLoading(false);
       }
     }
     loadMaterials();
-  }, [studentId]);
+  }, [studentId, error]);
 
   const filteredMaterials = materials.filter(
     (m) =>
       m.title.toLowerCase().includes(search.toLowerCase()) ||
       (m.description && m.description.toLowerCase().includes(search.toLowerCase()))
+  );
+  const filteredStudentMaterials = studentMaterials.filter(
+    (material) => material.title.toLowerCase().includes(search.toLowerCase())
+      || (material.description || '').toLowerCase().includes(search.toLowerCase())
   );
 
   const getAssetIcon = (type: string) => {
@@ -107,10 +130,26 @@ export const StudentMaterialsView: React.FC = () => {
         </div>
       </div>
 
+      {feedback.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Feedback do professor</h2>
+          <div className="grid gap-3 md:grid-cols-2">
+            {feedback.map((item) => (
+              <Card key={item.id}>
+                <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-700">{item.content}</p>
+                <p className="mt-3 text-[10px] text-slate-400">
+                  {new Date(item.createdAt).toLocaleString('pt-BR')}
+                </p>
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Materials Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredMaterials.length > 0 ? (
-          filteredMaterials.map((m) => (
+        {filteredMaterials.length + filteredStudentMaterials.length > 0 ? (
+          [...filteredMaterials, ...filteredStudentMaterials].map((m) => (
             <Card key={m.id} className="flex flex-col justify-between hoverable">
               <div>
                 <div className="flex items-start justify-between gap-2 mb-3">
@@ -129,7 +168,7 @@ export const StudentMaterialsView: React.FC = () => {
 
               <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-xs mt-4">
                 <span className="text-[10px] text-slate-400 font-mono">
-                  {(m.sizeBytes / 1024).toFixed(0)} KB
+                  {('sizeBytes' in m ? (m.sizeBytes / 1024).toFixed(0) : '—')} KB
                 </span>
                 <a
                   href={m.externalUrl || '#'}
@@ -137,7 +176,7 @@ export const StudentMaterialsView: React.FC = () => {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold transition-colors"
                 >
-                  <Download className="w-3.5 h-3.5" /> Baixar Arquivo
+                  <Download className="w-3.5 h-3.5" /> Abrir Material
                 </a>
               </div>
             </Card>

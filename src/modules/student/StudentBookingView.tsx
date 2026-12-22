@@ -1,205 +1,87 @@
 import React, { useState, useEffect } from 'react';
-import {
-  CalendarClock,
-  Clock,
-  Video,
-  CheckCircle2,
-  Calendar,
-  AlertCircle,
-  X,
-  ExternalLink,
-} from 'lucide-react';
-import {
-  collection,
-  getDocs,
-  getDoc,
-  doc,
-  setDoc,
-  updateDoc,
-  query,
-  where,
-  serverTimestamp,
-} from 'firebase/firestore';
+import { CalendarClock, Clock, Video } from 'lucide-react';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
-import { AvailabilitySlot, Booking, User } from '../../shared/types';
+import { Booking } from '../../shared/types';
+import { bookSlot, cancelBooking, errorText, getOpenSlots, OpenSlot } from '../../services/schedulingService';
 import { Button } from '../../shared/design-system/Button';
 import { Card, CardHeader } from '../../shared/design-system/Card';
 import { Badge } from '../../shared/design-system/Badge';
 import { Modal } from '../../shared/design-system/Modal';
 import { useToast } from '../../shared/design-system/Toast';
 
+const STATUS_LABELS: Record<Booking['status'], string> = {
+  pending: 'Pendente', confirmed: 'Confirmada', cancelled: 'Cancelada', completed: 'Realizada', failed: 'Falhou',
+};
+const minutes = (slot: { startAt: string; endAt: string }) =>
+  Math.round((new Date(slot.endAt).getTime() - new Date(slot.startAt).getTime()) / 60000);
+
 export const StudentBookingView: React.FC = () => {
   const { currentUser } = useAuth();
   const studentId = currentUser?.uid || '';
 
-  const [teacherId, setTeacherId] = useState('');
   const [teacherName, setTeacherName] = useState('');
-  const [relationshipId, setRelationshipId] = useState('');
-  const [availableSlots, setAvailableSlots] = useState<AvailabilitySlot[]>([]);
+  const [availableSlots, setAvailableSlots] = useState<OpenSlot[]>([]);
   const [myBookings, setMyBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Booking Modal
-  const [selectedSlot, setSelectedSlot] = useState<AvailabilitySlot | null>(null);
+  const [selectedSlot, setSelectedSlot] = useState<OpenSlot | null>(null);
   const [bookingNotes, setBookingNotes] = useState('');
   const [isBooking, setIsBooking] = useState(false);
 
   const { success, error } = useToast();
 
-  const loadData = async () => {
+  const loadSlots = async () => {
     try {
-      setLoading(true);
-      if (!studentId) return;
-
-      // 1. Get active relationship to identify assigned teacher
-      const relSnap = await getDocs(
-        query(
-          collection(db, 'teacherStudentRelationships'),
-          where('studentId', '==', studentId),
-          where('status', '==', 'active')
-        )
-      );
-
-      let tId = '';
-      let rId = '';
-
-      relSnap.forEach((d) => {
-        tId = d.data().teacherId;
-        rId = d.id;
-      });
-
-      setTeacherId(tId);
-      setRelationshipId(rId);
-
-      if (tId) {
-        const teacherSnapshot = await getDoc(doc(db, 'users', tId));
-        setTeacherName(teacherSnapshot.exists() ? teacherSnapshot.data().name || '' : '');
-        const slotsSnap = await getDocs(
-          query(
-            collection(db, 'availabilitySlots'),
-            where('teacherId', '==', tId),
-            where('status', '==', 'available')
-          )
-        );
-        const sList: AvailabilitySlot[] = [];
-        slotsSnap.forEach((d) => sList.push({ id: d.id, ...d.data() } as AvailabilitySlot));
-        sList.sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
-        setAvailableSlots(sList);
-      } else {
-        setTeacherName('');
-        setAvailableSlots([]);
-      }
-
-      // 3. Load my bookings
-      const bSnap = await getDocs(
-        query(collection(db, 'bookings'), where('studentId', '==', studentId))
-      );
-      const bList: Booking[] = [];
-      bSnap.forEach((d) => bList.push({ id: d.id, ...d.data() } as Booking));
-      bList.sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
-      setMyBookings(bList);
+      const result = await getOpenSlots({});
+      setTeacherName(result.teacherName);
+      setAvailableSlots(result.slots);
     } catch (e) {
-      console.warn('Booking view preview fallback', e);
+      console.error('Failed to load open slots:', e);
+      error('Não foi possível carregar os horários', errorText(e));
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    if (!studentId) return undefined;
+    void loadSlots();
+    return onSnapshot(
+      query(collection(db, 'bookings'), where('studentId', '==', studentId)),
+      (snapshot) => setMyBookings(snapshot.docs
+        .map((item) => ({ ...item.data(), id: item.id } as Booking))
+        .sort((a, b) => new Date(b.startAt).getTime() - new Date(a.startAt).getTime())),
+      (e) => error('Não foi possível carregar suas aulas', e.message)
+    );
   }, [studentId]);
 
   const handleConfirmBooking = async () => {
-    if (!selectedSlot || !teacherId || !relationshipId) return;
-
+    if (!selectedSlot) return;
     try {
       setIsBooking(true);
-      const bookingId = `book-${Date.now()}`;
-      const idempotencyKey = `idem-${studentId}-${selectedSlot.id}-${Date.now()}`;
-      const zoomMeetingId = '984 5120 7841';
-      const zoomJoinUrl = 'https://zoom.us/j/98451207841?pwd=EasyEnglish2026';
-
-      // 1. Create booking in Firestore
-      const newBooking: Booking = {
-        id: bookingId,
-        studentId,
-        teacherId,
-        relationshipId,
-        startAt: selectedSlot.startAt,
-        endAt: selectedSlot.endAt,
-        timezone: selectedSlot.timezone || 'America/Sao_Paulo',
-        status: 'confirmed',
-        zoomMeetingId,
-        zoomJoinUrl,
-        calendarSyncStatus: 'synced',
-        notes: bookingNotes,
-        idempotencyKey,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-
-      await setDoc(doc(db, 'bookings', bookingId), {
-        ...newBooking,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      // 2. Mark slot as booked
-      await updateDoc(doc(db, 'availabilitySlots', selectedSlot.id), {
-        status: 'booked',
-        updatedAt: serverTimestamp(),
-      });
-
-      // 3. Notify student and teacher
-      await setDoc(doc(db, 'notifications', `notif-${Date.now()}`), {
-        userId: studentId,
-        type: 'booking_created',
-        title: 'Aula Confirmada via Zoom!',
-        message: `Sua aula com ${teacherName} foi confirmada para ${new Date(selectedSlot.startAt).toLocaleString('pt-BR')}. Link do Zoom gerado.`,
-        relatedEntityId: bookingId,
-        readAt: null,
-        createdAt: new Date().toISOString(),
-      });
-
-      // 4. Audit Log
-      await setDoc(doc(db, 'auditLogs', `log-${Date.now()}`), {
-        actorId: studentId,
-        actorName: currentUser?.name || 'Aluno',
-        action: 'BOOK_LESSON_CONFIRMED',
-        entityType: 'bookings',
-        entityId: bookingId,
-        metadata: {
-          teacherId,
-          startAt: selectedSlot.startAt,
-          idempotencyKey,
-        },
-        createdAt: new Date().toISOString(),
-      });
-
-      setAvailableSlots((prev) => prev.filter((s) => s.id !== selectedSlot.id));
-      setMyBookings((prev) => [...prev, newBooking]);
-      setSelectedSlot(null);
-      success('Aula confirmada com sucesso!', 'Link do Zoom gerado e evento sincronizado ao Google Agenda.');
+      await bookSlot({ slotId: selectedSlot.id, notes: bookingNotes });
+      success('Aula agendada com sucesso!', 'Os detalhes estão em “Minhas Aulas Marcadas”.');
     } catch (err) {
-      error('Falha ao agendar aula', String(err));
+      error('Não foi possível agendar', errorText(err));
     } finally {
       setIsBooking(false);
+      setSelectedSlot(null);
+      setBookingNotes('');
+      void loadSlots();
     }
   };
 
   const handleCancelBooking = async (b: Booking) => {
+    if (!window.confirm('Cancelar esta aula? O horário voltará a ficar disponível.')) return;
     try {
-      await updateDoc(doc(db, 'bookings', b.id), {
-        status: 'cancelled',
-        updatedAt: serverTimestamp(),
-      });
-      setMyBookings((prev) =>
-        prev.map((item) => (item.id === b.id ? { ...item, status: 'cancelled' } : item))
-      );
+      await cancelBooking({ bookingId: b.id });
       success('Aula cancelada', 'O horário foi liberado.');
-    } catch {
-      error('Erro ao cancelar reserva');
+      void loadSlots();
+    } catch (err) {
+      error('Erro ao cancelar reserva', errorText(err));
     }
   };
 
@@ -211,7 +93,7 @@ export const StudentBookingView: React.FC = () => {
         <p className="text-xs text-slate-500 mt-1">
           {teacherName
             ? `Reserve sessões de conversação com ${teacherName}.`
-            : 'Você poderá agendar aulas depois que um professor for vinculado à sua conta.'}
+            : 'Para agendar aulas, escolha um professor no menu Professores e aguarde o aceite.'}
         </p>
       </div>
 
@@ -221,7 +103,7 @@ export const StudentBookingView: React.FC = () => {
           <Card>
             <CardHeader
               title={teacherName ? `Horários Disponíveis de ${teacherName}` : 'Horários disponíveis'}
-              subtitle="Slots verificados em tempo real com prevenção de conflitos"
+              subtitle="Ao reservar, o horário fica bloqueado para os outros alunos"
               icon={<Clock className="w-5 h-5 text-blue-600" />}
             />
 
@@ -245,7 +127,7 @@ export const StudentBookingView: React.FC = () => {
                             })}
                           </span>
                           <Badge variant="emerald" size="sm">
-                            45 min
+                            {minutes(slot)} min
                           </Badge>
                         </div>
                         <p className="text-sm font-bold text-blue-700 font-mono">
@@ -307,7 +189,7 @@ export const StudentBookingView: React.FC = () => {
                         })}
                       </span>
                       <Badge variant={b.status === 'confirmed' ? 'emerald' : 'slate'} size="sm">
-                        {b.status === 'confirmed' ? 'Confirmada' : b.status}
+                        {STATUS_LABELS[b.status]}
                       </Badge>
                     </div>
 
@@ -316,16 +198,18 @@ export const StudentBookingView: React.FC = () => {
                       {new Date(b.endAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                     </p>
 
-                    {b.zoomJoinUrl && b.status === 'confirmed' && (
+                    {b.status === 'confirmed' && new Date(b.endAt).getTime() > Date.now() && (
                       <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between">
-                        <a
-                          href={b.zoomJoinUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-bold text-blue-700 hover:text-blue-900"
-                        >
-                          <Video className="w-3.5 h-3.5" /> Entrar no Zoom
-                        </a>
+                        {b.zoomJoinUrl || b.meetUrl ? (
+                          <a
+                            href={b.zoomJoinUrl || b.meetUrl || undefined}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-bold text-blue-700 hover:text-blue-900"
+                          >
+                            <Video className="w-3.5 h-3.5" /> Entrar na aula
+                          </a>
+                        ) : <span />}
                         <button
                           onClick={() => handleCancelBooking(b)}
                           className="text-[11px] text-rose-600 hover:underline"
@@ -366,7 +250,7 @@ export const StudentBookingView: React.FC = () => {
                 às{' '}
                 {new Date(selectedSlot.startAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
               </p>
-              <p className="text-slate-600 text-[11px]">Duração: 45 minutos • Sala Virtual Zoom</p>
+              <p className="text-slate-600 text-[11px]">Duração: {minutes(selectedSlot)} minutos</p>
             </div>
 
             <div>
@@ -383,8 +267,7 @@ export const StudentBookingView: React.FC = () => {
             </div>
 
             <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
-              ✓ Geração automática de link seguro do Zoom com senha.<br />
-              ✓ Notificação com lembrete enviada ao seu e-mail institucional.
+              Quando o professor tem a conta Google conectada, você e ele recebem a confirmação por e-mail.
             </div>
 
             <div className="flex justify-end gap-2 pt-2">

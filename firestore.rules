@@ -16,23 +16,28 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    // Conta suspensa ou inativa perde os privilégios na hora, mesmo já logada.
+    function activeAccount() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && !(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get("status", "active")
+          in ["suspended", "inactive"]);
+    }
+
     function isAdmin() {
       return bootstrapAdmin()
-        || (signedIn()
-          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        || (activeAccount()
           && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin");
     }
 
     function isTeacher() {
       return isAdmin()
-        || (signedIn()
-          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        || (activeAccount()
           && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "teacher");
     }
 
     function assignedToTeacher(teacherId) {
-      return signedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+      return activeAccount()
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeTeacherId == teacherId;
     }
 
@@ -77,12 +82,18 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isSelf(userId) || isAdmin()
+        || (signedIn()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "student"
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeTeacherId == userId)
         || (isTeacher() && resource.data.activeTeacherId == request.auth.uid);
       allow list: if isAdmin();
       allow create: if isAdmin()
         || (isSelf(userId)
           && request.auth.token.email_verified == true
           && request.resource.data.email == request.auth.token.email
+          && request.resource.data.status == "active"
+          && !("activeTeacherId" in request.resource.data)
           && (request.resource.data.role == "student" || invitedAs(request.resource.data.role)));
       allow update: if isAdmin()
         || (isSelf(userId)
@@ -112,7 +123,7 @@ service cloud.firestore {
         || (isTeacher()
           && exists(/databases/$(database)/documents/users/$(studentId))
           && get(/databases/$(database)/documents/users/$(studentId)).data.activeTeacherId == request.auth.uid);
-      allow create: if isAdmin() || isSelf(studentId)
+      allow create: if isAdmin()
         || (isTeacher()
           && request.resource.data.studentId == studentId
           && request.resource.data.keys().hasOnly(["studentId", "notes", "updatedAt"])
@@ -133,11 +144,16 @@ service cloud.firestore {
     match /teacherStudentRelationships/{relationshipId} {
       allow read: if isAdmin() || isSelf(resource.data.studentId)
         || (isTeacher() && resource.data.teacherId == request.auth.uid);
-      allow create: if isAdmin()
-        || (isTeacher()
-          && request.resource.data.teacherId == request.auth.uid
-          && request.resource.data.status == "active");
-      allow update, delete: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Pedidos e convites são gravados só pelas Cloud Functions, que exigem o aceite do outro lado.
+    match /linkRequests/{requestId} {
+      allow read: if isAdmin()
+        || (isTeacher() && resource.data.teacherId == request.auth.uid)
+        || (activeAccount() && request.auth.token.email_verified == true
+          && resource.data.studentEmail == request.auth.token.email);
+      allow write: if isAdmin();
     }
 
     match /courses/{courseId} {
@@ -160,10 +176,8 @@ service cloud.firestore {
     }
 
     match /lessons/{lessonId} {
-      allow read: if canReadCourse(resource.data.courseId)
-        && (isAdmin()
-          || (isTeacher() && resource.data.teacherId == request.auth.uid)
-          || resource.data.status == "published");
+      allow read: if managesCourse(resource.data.courseId)
+        || (canReadCourse(resource.data.courseId) && resource.data.status == "published");
       allow create: if managesCourse(request.resource.data.courseId)
         && request.resource.data.teacherId == request.auth.uid;
       allow update: if managesCourse(resource.data.courseId)
@@ -183,6 +197,68 @@ service cloud.firestore {
       allow delete: if managesTeacher(resource.data.teacherId);
     }
 
+    match /studentMaterials/{materialId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.studentId == request.auth.uid)
+        || (isTeacher()
+          && resource.data.teacherId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(resource.data.studentId))
+          && get(/databases/$(database)/documents/users/$(resource.data.studentId)).data.activeTeacherId == request.auth.uid);
+      allow create: if isAdmin()
+        || (isTeacher()
+        && request.resource.data.teacherId == request.auth.uid
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.studentId))
+        && get(/databases/$(database)/documents/users/$(request.resource.data.studentId)).data.activeTeacherId == request.auth.uid);
+      allow update, delete: if isAdmin()
+        || (isTeacher()
+          && resource.data.teacherId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(resource.data.studentId))
+          && get(/databases/$(database)/documents/users/$(resource.data.studentId)).data.activeTeacherId == request.auth.uid);
+    }
+
+    function teachesStudent(studentId) {
+      return isAdmin()
+        || (isTeacher()
+          && get(/databases/$(database)/documents/users/$(studentId)).data.activeTeacherId == request.auth.uid);
+    }
+
+    // Só o professor do aluno (ou o administrador) monta o dashboard.
+    match /studentDashboards/{studentId} {
+      allow read: if isSelf(studentId) || teachesStudent(studentId);
+      allow create, update: if teachesStudent(studentId) && request.resource.data.studentId == studentId;
+      allow delete: if isAdmin();
+    }
+
+    // Marcações de "já fiz": a única coisa que o aluno grava diretamente.
+    match /studentProgress/{studentId} {
+      allow read: if isSelf(studentId) || teachesStudent(studentId);
+      allow create, update: if isSelf(studentId) && activeAccount()
+        && request.resource.data.keys().hasOnly(["studentId", "done", "updatedAt"])
+        && request.resource.data.studentId == studentId
+        && request.resource.data.done is map
+        && request.resource.data.done.size() <= 5000;
+      allow delete: if isAdmin();
+    }
+
+    match /studentFeedback/{feedbackId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.studentId == request.auth.uid)
+        || (isTeacher()
+          && resource.data.teacherId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(resource.data.studentId))
+          && get(/databases/$(database)/documents/users/$(resource.data.studentId)).data.activeTeacherId == request.auth.uid);
+      allow create: if isAdmin()
+        || (isTeacher()
+        && request.resource.data.teacherId == request.auth.uid
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.studentId))
+        && get(/databases/$(database)/documents/users/$(request.resource.data.studentId)).data.activeTeacherId == request.auth.uid);
+      allow update, delete: if isAdmin()
+        || (isTeacher()
+          && resource.data.teacherId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(resource.data.studentId))
+          && get(/databases/$(database)/documents/users/$(resource.data.studentId)).data.activeTeacherId == request.auth.uid);
+    }
+
     match /assessments/{assessmentId} {
       allow read: if isAdmin()
         || (isTeacher() && resource.data.teacherId == request.auth.uid)
@@ -199,8 +275,7 @@ service cloud.firestore {
         || (signedIn()
           && (resource.data.studentId == request.auth.uid
             || resource.data.teacherId == request.auth.uid));
-      allow create: if isSelf(request.resource.data.studentId)
-        && request.resource.data.status == "submitted";
+      allow create: if isAdmin(); // O aluno envia pela função submitQuiz, que calcula a nota.
       allow update: if isAdmin()
         || (isTeacher()
           && resource.data.teacherId == request.auth.uid
@@ -208,18 +283,21 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Reservas, cancelamentos e remarcações passam pelas Cloud Functions, que
+    // garantem uma única reserva por horário. O professor só abre, bloqueia ou
+    // remove horários que ainda não foram reservados.
     match /availabilitySlots/{slotId} {
       allow read: if isAdmin() || (isTeacher() && resource.data.teacherId == request.auth.uid)
         || assignedToTeacher(resource.data.teacherId);
-      allow create: if isTeacher() && request.resource.data.teacherId == request.auth.uid;
+      allow create: if isTeacher() && request.resource.data.teacherId == request.auth.uid
+        && request.resource.data.status in ["available", "blocked"];
       allow update: if managesTeacher(resource.data.teacherId)
-          && request.resource.data.teacherId == resource.data.teacherId
-        || (signedIn()
-          && resource.data.status == "available"
-          && request.resource.data.status == "booked"
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(["status", "updatedAt"]));
-      allow delete: if managesTeacher(resource.data.teacherId);
+        && resource.data.status in ["available", "blocked"]
+        && request.resource.data.status in ["available", "blocked"]
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["status", "updatedAt"]);
+      allow delete: if isAdmin()
+        || (managesTeacher(resource.data.teacherId) && resource.data.status != "booked");
     }
 
     match /bookings/{bookingId} {
@@ -227,19 +305,19 @@ service cloud.firestore {
         || (signedIn()
           && (resource.data.studentId == request.auth.uid
             || resource.data.teacherId == request.auth.uid));
-      allow create: if isSelf(request.resource.data.studentId)
-        && request.resource.data.status == "pending";
+      allow create: if isAdmin();
       allow update: if isAdmin()
         || (isTeacher()
           && resource.data.teacherId == request.auth.uid
-          && request.resource.data.teacherId == resource.data.teacherId
+          && request.resource.data.status in [resource.data.status, "completed"]
+          && (request.resource.data.status == resource.data.status
+            || resource.data.status in ["pending", "confirmed"])
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(["status", "updatedAt", "notes", "calendarSyncStatus",
-              "zoomMeetingId", "zoomJoinUrl", "zoomStartUrl"]))
+            .hasOnly(["status", "updatedAt", "notes"]))
         || (isSelf(resource.data.studentId)
-          && request.resource.data.studentId == resource.data.studentId
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(["status", "updatedAt"]));
+            .hasOnly(["updatedAt", "studentGoogleCalendarEventId",
+              "studentCalendarSyncStatus"]));
       allow delete: if isAdmin();
     }
 
@@ -255,35 +333,39 @@ service cloud.firestore {
     }
 
     match /integrationConnections/{connectionId} {
-      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.userId == request.auth.uid)
+        || (signedIn() && resource.data.provider == "zoom"
+          && assignedToTeacher(resource.data.userId));
       allow create: if isSelf(request.resource.data.userId);
       allow update: if isSelf(resource.data.userId)
         && request.resource.data.userId == resource.data.userId;
-      allow delete: if isAdmin() || isSelf(resource.data.userId);
+      allow delete: if isAdmin();
     }
 
     match /calendarEvents/{eventId} {
       allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isSelf(request.resource.data.userId);
-      allow update, delete: if isAdmin() || isSelf(resource.data.userId);
+      allow create, update: if isTeacher() && isSelf(request.resource.data.userId)
+        && (resource == null || isSelf(resource.data.userId));
+      allow delete: if isAdmin();
     }
 
     match /notifications/{notificationId} {
       allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
       allow create: if isAdmin()
-        || (isTeacher() && request.resource.data.userId is string)
-        || isSelf(request.resource.data.userId);
+        || (isTeacher() && request.resource.data.userId is string);
       allow update: if isAdmin()
         || (isSelf(resource.data.userId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["readAt"]));
-      allow delete: if isAdmin() || isSelf(resource.data.userId);
+      allow delete: if isAdmin();
     }
 
     match /auditLogs/{logId} {
       allow read: if isAdmin();
       allow create: if isAdmin()
         || (signedIn() && request.resource.data.actorId == request.auth.uid);
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isAdmin();
     }
   }
 }

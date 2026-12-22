@@ -1,19 +1,30 @@
-import React from 'react';
-import { BarChart3 } from 'lucide-react';
-import { EmptyState } from '../../shared/design-system/EmptyState';
+import React, { useEffect, useState } from 'react';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '../../infrastructure/firebase/firebase';
+import { useAuth } from '../auth/AuthContext';
+import { StudentDashboard } from '../dashboard/StudentDashboard';
 
-export const StudentProgressView: React.FC = () => (
-  <div className="space-y-6 text-left">
-    <div>
-      <h1 className="text-xl font-bold tracking-tight text-slate-900">Meu progresso</h1>
-      <p className="mt-1 text-xs text-slate-500">
-        Acompanhe sua evolução conforme as atividades forem registradas.
-      </p>
+export const StudentProgressView: React.FC = () => {
+  const { currentUser } = useAuth();
+  const studentId = currentUser?.uid || '';
+  const [teacherId, setTeacherId] = useState('');
+
+  useEffect(() => {
+    if (!studentId) return undefined;
+    return onSnapshot(doc(db, 'users', studentId),
+      (snapshot) => setTeacherId(String(snapshot.data()?.activeTeacherId || '')),
+      (error) => console.error('Failed to load student profile:', error));
+  }, [studentId]);
+
+  return (
+    <div className="space-y-6 text-left">
+      <div>
+        <h1 className="text-xl font-bold tracking-tight text-slate-900">Meu dashboard</h1>
+        <p className="mt-1 text-xs text-slate-500">Marque as aulas e tarefas que você já fez. Seu professor acompanha por aqui.</p>
+      </div>
+      {studentId && (
+        <StudentDashboard mode="student" studentId={studentId} studentName={currentUser?.name || ''} teacherId={teacherId} />
+      )}
     </div>
-    <EmptyState
-      icon={<BarChart3 className="h-6 w-6" />}
-      title="Ainda não há dados de progresso"
-      description="Seu nível, horas de estudo e desempenho serão exibidos quando houver informações reais registradas no perfil."
-    />
-  </div>
-);
+  );
+};

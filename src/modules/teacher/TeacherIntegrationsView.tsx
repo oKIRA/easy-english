@@ -1,21 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import {
-  Video,
-  Calendar,
-  CheckCircle2,
-  XCircle,
-  ExternalLink,
-  RefreshCw,
-  Key,
-  ShieldCheck,
-  AlertCircle,
-  Link,
-  Unlink,
-} from 'lucide-react';
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import React, { useEffect, useState } from 'react';
+import { Calendar, Link, Video } from 'lucide-react';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
-import { Card, CardHeader } from '../../shared/design-system/Card';
+import {
+  connectGoogle, disconnectGoogle, errorText, loadGoogleIdentity, syncPendingLessons,
+} from '../../services/schedulingService';
+import { Card } from '../../shared/design-system/Card';
 import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
 import { Modal } from '../../shared/design-system/Modal';
@@ -25,24 +16,20 @@ import { useToast } from '../../shared/design-system/Toast';
 export const TeacherIntegrationsView: React.FC = () => {
   const { currentUser } = useAuth();
   const teacherId = currentUser?.uid || '';
-
-  // Integration States
   const [zoomConnected, setZoomConnected] = useState(false);
   const [zoomMeetingId, setZoomMeetingId] = useState('');
+  const [zoomMeetingUrl, setZoomMeetingUrl] = useState('');
   const [zoomPasscode, setZoomPasscode] = useState('');
-
   const [calendarConnected, setCalendarConnected] = useState(false);
-  const [calendarEmail, setCalendarEmail] = useState(currentUser?.email || '');
-  const [autoSync, setAutoSync] = useState(false);
-
-  // Modal: Zoom Settings
+  const [calendarEmail, setCalendarEmail] = useState('');
+  const [lastCalendarSync, setLastCalendarSync] = useState('');
   const [isZoomModalOpen, setIsZoomModalOpen] = useState(false);
-  const [tempMeetingId, setTempMeetingId] = useState(zoomMeetingId);
-  const [tempPasscode, setTempPasscode] = useState(zoomPasscode);
-
-  const { success, info, error } = useToast();
+  const [isSavingZoom, setIsSavingZoom] = useState(false);
+  const [isSyncingCalendar, setIsSyncingCalendar] = useState(false);
+  const { success, error } = useToast();
 
   useEffect(() => {
+    let active = true;
     async function loadIntegrationConfig() {
       if (!teacherId) return;
       try {
@@ -50,259 +37,207 @@ export const TeacherIntegrationsView: React.FC = () => {
           getDoc(doc(db, 'integrationConnections', `${teacherId}-zoom`)),
           getDoc(doc(db, 'integrationConnections', `${teacherId}-calendar`)),
         ]);
+        if (!active) return;
         if (zoomSnapshot.exists()) {
-          const data = zoomSnapshot.data();
-          setZoomConnected(data.status === 'connected');
-          setZoomMeetingId(String(data.externalAccountId || ''));
-          setZoomPasscode(String(data.passcode || ''));
+          const zoomData = zoomSnapshot.data();
+          setZoomConnected(zoomData.status === 'connected' && Boolean(zoomData.meetingUrl));
+          setZoomMeetingId(String(zoomData.externalAccountId || ''));
+          setZoomMeetingUrl(String(zoomData.meetingUrl || ''));
+          setZoomPasscode(String(zoomData.passcode || ''));
         }
         if (calendarSnapshot.exists()) {
-          const data = calendarSnapshot.data();
-          setCalendarConnected(data.status === 'connected');
-          setCalendarEmail(String(data.externalAccountId || currentUser?.email || ''));
-          setAutoSync(data.autoSync === true);
+          const calendarData = calendarSnapshot.data();
+          setCalendarConnected(calendarData.status === 'connected' && Boolean(calendarData.scopes?.includes('https://www.googleapis.com/auth/gmail.send')));
+          setCalendarEmail(String(calendarData.externalAccountId || ''));
+          setLastCalendarSync(String(calendarData.lastSyncAt || ''));
         }
       } catch (loadError) {
-        console.error('Failed to load teacher integrations:', loadError);
-        error('Não foi possível carregar suas integrações', String(loadError));
+        console.error('Failed to load integration settings:', loadError);
+        error('Não foi possível carregar as configurações de integração', String(loadError));
       }
     }
+
     void loadIntegrationConfig();
-  }, [teacherId, currentUser?.email, error]);
+    loadGoogleIdentity().catch((scriptError) => console.warn(scriptError));
+    return () => { active = false; };
+  }, [teacherId, error]);
 
-  const handleToggleZoom = async () => {
-    if (!teacherId) {
-      error('Não foi possível identificar o professor autenticado.');
-      return;
-    }
-    const nextState = !zoomConnected;
-    setZoomConnected(nextState);
+  const runGoogleAction = async (action: () => Promise<void>, failure: string) => {
     try {
-      await setDoc(
-        doc(db, 'integrationConnections', `${teacherId}-zoom`),
-        {
-          userId: teacherId,
-          provider: 'zoom',
-          status: nextState ? 'connected' : 'disconnected',
-          scopes: ['meeting:write', 'meeting:read'],
-          externalAccountId: zoomMeetingId,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-    } catch (saveError) {
-      setZoomConnected(!nextState);
-      error('Falha ao atualizar a integração Zoom', String(saveError));
-      return;
-    }
-    if (nextState) {
-      success('Zoom Conectado', 'Aulas agendadas gerarão links de videoconferência automaticamente.');
-    } else {
-      info('Zoom Desconectado', 'Links de videoconferência não serão criados.');
+      setIsSyncingCalendar(true);
+      await action();
+    } catch (actionError) {
+      console.error(failure, actionError);
+      error(failure, errorText(actionError));
+    } finally {
+      setIsSyncingCalendar(false);
     }
   };
 
-  const handleToggleCalendar = async () => {
-    if (!teacherId) {
-      error('Não foi possível identificar o professor autenticado.');
-      return;
-    }
-    const nextState = !calendarConnected;
-    setCalendarConnected(nextState);
-    try {
-      await setDoc(
-        doc(db, 'integrationConnections', `${teacherId}-calendar`),
-        {
-          userId: teacherId,
-          provider: 'google_calendar',
-          status: nextState ? 'connected' : 'disconnected',
-          scopes: ['https://www.googleapis.com/auth/calendar.events'],
-          externalAccountId: calendarEmail,
-          autoSync,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-    } catch (saveError) {
-      setCalendarConnected(!nextState);
-      error('Falha ao atualizar a integração Google Agenda', String(saveError));
-      return;
-    }
-    if (nextState) {
-      success('Google Calendar Conectado', 'Suas aulas serão sincronizadas à sua agenda Google.');
-    } else {
-      info('Google Calendar Desconectado');
-    }
+  const syncPending = async () => {
+    const { synced, failed } = await syncPendingLessons({});
+    setLastCalendarSync(new Date().toISOString());
+    if (failed) error(`${failed} aula(s) não puderam ser sincronizadas`, 'Tente novamente em alguns minutos.');
+    else success('Google Agenda em dia', synced ? `${synced} aula(s) sincronizada(s).` : 'Nenhuma aula pendente.');
   };
 
-  const handleSaveZoomSettings = (e: React.FormEvent) => {
-    e.preventDefault();
-    setZoomMeetingId(tempMeetingId);
-    setZoomPasscode(tempPasscode);
-    setIsZoomModalOpen(false);
-    success('Configuração Zoom Atualizada', 'ID Pessoal e senha configurados.');
+  const handleConnect = () => runGoogleAction(async () => {
+    const { email } = await connectGoogle();
+    setCalendarConnected(true);
+    setCalendarEmail(email);
+    await syncPending();
+  }, 'Não foi possível conectar a conta Google');
+
+  const handleSync = () => runGoogleAction(syncPending, 'Não foi possível sincronizar o Google Agenda');
+
+  const handleDisconnect = () => runGoogleAction(async () => {
+    await disconnectGoogle({});
+    setCalendarConnected(false);
+    setCalendarEmail('');
+    success('Conta Google desconectada', 'Novas aulas não irão para a agenda nem gerarão e-mails.');
+  }, 'Não foi possível desconectar a conta Google');
+
+  const handleSaveZoomSettings = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!teacherId) {
+      error('Não foi possível identificar a conta docente.');
+      return;
+    }
+    try {
+      setIsSavingZoom(true);
+      const normalizedMeetingId = zoomMeetingId.trim();
+      const normalizedMeetingUrl = zoomMeetingUrl.trim();
+      const normalizedPasscode = zoomPasscode.trim();
+      const startUrl = normalizedMeetingId
+        ? `zoommtg://zoom.us/start?confno=${encodeURIComponent(normalizedMeetingId.replace(/\s/g, ''))}${normalizedPasscode ? `&pwd=${encodeURIComponent(normalizedPasscode)}` : ''}`
+        : '';
+      await setDoc(doc(db, 'integrationConnections', `${teacherId}-zoom`), {
+        userId: teacherId,
+        provider: 'zoom',
+        status: normalizedMeetingUrl ? 'connected' : 'disconnected',
+        scopes: [],
+        externalAccountId: normalizedMeetingId,
+        meetingUrl: normalizedMeetingUrl,
+        passcode: normalizedPasscode,
+        zoomStartUrl: startUrl,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+      setZoomConnected(Boolean(normalizedMeetingUrl));
+      setIsZoomModalOpen(false);
+      success('Sala Zoom salva', 'O link ficará disponível nas novas reservas e a abertura pelo aplicativo está configurada.');
+    } catch (saveError) {
+      console.error('Failed to save Zoom room:', saveError);
+      error('Não foi possível salvar a sala Zoom', String(saveError));
+    } finally {
+      setIsSavingZoom(false);
+    }
   };
 
   return (
     <div className="space-y-6 text-left">
-      {/* Header */}
       <div>
-        <h1 className="text-xl font-bold text-slate-900 tracking-tight">Integrações de Videoconferência & Agenda</h1>
-        <p className="text-xs text-slate-500 mt-1">
-          Conecte sua conta do Zoom para geração de salas virtuais e o Google Agenda para sincronização de eventos.
+        <h1 className="text-xl font-bold tracking-tight text-slate-900">Integrações de agenda e videoconferência</h1>
+        <p className="mt-1 text-xs text-slate-500">
+          Conecte sua conta Google para sincronizar a agenda e enviar e-mails. A sala Zoom é opcional.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Zoom Card */}
+      <div className="grid gap-6 md:grid-cols-2">
         <Card className="flex flex-col justify-between">
           <div>
-            <div className="flex items-start justify-between pb-3 border-b border-slate-100 mb-3">
+            <div className="mb-4 flex items-start justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-blue-50 text-blue-600 border border-blue-200">
-                  <Video className="w-5 h-5" />
-                </div>
+                <span className="rounded-xl border border-blue-200 bg-blue-50 p-2 text-blue-600">
+                  <Video className="h-5 w-5" />
+                </span>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Zoom Videoconferência</h3>
-                  <p className="text-[11px] text-slate-500">Geração automática de reuniões e links de aula</p>
+                  <h2 className="text-sm font-bold text-slate-900">Sala Zoom</h2>
+                  <p className="text-[11px] text-slate-500">Abertura pelo aplicativo ou navegador</p>
                 </div>
               </div>
               <Badge variant={zoomConnected ? 'emerald' : 'slate'} dot>
-                {zoomConnected ? 'Conectado' : 'Desconectado'}
+                {zoomConnected ? 'Sala configurada' : 'Não configurada'}
               </Badge>
             </div>
-
-            <div className="space-y-3 text-xs">
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">ID de Reunião do Docente:</span>
-                  <span className="font-mono font-bold text-slate-900">{zoomMeetingId || 'Não configurado'}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Senha / Passcode:</span>
-                  <span className="font-mono text-slate-700">{zoomPasscode || 'Não configurada'}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Permissão OAuth:</span>
-                  <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5" /> meeting:write
-                  </span>
-                </div>
+            <dl className="space-y-2 text-xs">
+              <div className="flex justify-between gap-3">
+                <dt className="text-slate-500">ID da reunião</dt>
+                <dd className="font-mono font-semibold text-slate-900">{zoomMeetingId || 'Não informado'}</dd>
               </div>
-
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                Ao confirmar uma reserva com um aluno, o sistema orquestra a criação da sala Zoom e fornece o link seguro na área do aluno e do professor.
-              </p>
-            </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-slate-500">Link web</dt>
+                <dd className="max-w-[65%] truncate font-medium text-slate-800">{zoomMeetingUrl || 'Não informado'}</dd>
+              </div>
+            </dl>
+            <p className="mt-4 text-[11px] leading-relaxed text-slate-500">
+              O professor configura sua sala pessoal. A plataforma não cria reuniões Zoom automaticamente; o botão de aula tentará abrir o aplicativo e oferece o link web como alternativa.
+            </p>
           </div>
-
-          <div className="pt-4 border-t border-slate-100 flex items-center justify-between mt-4">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setTempMeetingId(zoomMeetingId);
-                setTempPasscode(zoomPasscode);
-                setIsZoomModalOpen(true);
-              }}
-            >
-              Ajustar ID da Sala
-            </Button>
-            <Button
-              size="sm"
-              variant={zoomConnected ? 'ghost' : 'primary'}
-              onClick={handleToggleZoom}
-              leftIcon={zoomConnected ? <Unlink className="w-3.5 h-3.5" /> : <Link className="w-3.5 h-3.5" />}
-            >
-              {zoomConnected ? 'Desconectar Zoom' : 'Conectar Zoom'}
-            </Button>
-          </div>
+          <Button className="mt-4 w-full" variant="outline" onClick={() => setIsZoomModalOpen(true)}
+            leftIcon={<Video className="h-3.5 w-3.5" />}>
+            Configurar sala Zoom
+          </Button>
         </Card>
 
-        {/* Google Calendar Card */}
         <Card className="flex flex-col justify-between">
           <div>
-            <div className="flex items-start justify-between pb-3 border-b border-slate-100 mb-3">
+            <div className="mb-4 flex items-start justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-blue-50 text-blue-600 border border-blue-200">
-                  <Calendar className="w-5 h-5" />
-                </div>
+                <span className="rounded-xl border border-blue-200 bg-blue-50 p-2 text-blue-600">
+                  <Calendar className="h-5 w-5" />
+                </span>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Google Calendar (Agenda)</h3>
-                  <p className="text-[11px] text-slate-500">Sincronização bidirecional de reservas</p>
+                  <h2 className="text-sm font-bold text-slate-900">Google Agenda, Gmail e Meet</h2>
+                  <p className="text-[11px] text-slate-500">Sincronização automática a cada reserva</p>
                 </div>
               </div>
               <Badge variant={calendarConnected ? 'emerald' : 'slate'} dot>
-                {calendarConnected ? 'Sincronizado' : 'Inativo'}
+                {calendarConnected ? 'Conectada' : 'Não conectada'}
               </Badge>
             </div>
-
-            <div className="space-y-3 text-xs">
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Conta Google Vinculada:</span>
-                  <span className="font-semibold text-slate-900">{calendarEmail}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Auto-sincronização:</span>
-                  <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Habilitada (Tempo Real)
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Escopo Autorizado:</span>
-                  <span className="font-mono text-[10px] text-slate-600">calendar.events</span>
-                </div>
+            <dl className="space-y-2 text-xs">
+              <div className="flex justify-between gap-3">
+                <dt className="text-slate-500">Conta vinculada</dt>
+                <dd className="truncate font-semibold text-slate-900">{calendarEmail || 'Ainda não vinculada'}</dd>
               </div>
-
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                As aulas agendadas e eventuais cancelamentos serão refletidos na sua agenda com lembretes automáticos para o aluno e o professor.
-              </p>
-            </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-slate-500">Última sincronização</dt>
+                <dd className="font-medium text-slate-800">
+                  {lastCalendarSync ? new Date(lastCalendarSync).toLocaleString('pt-BR') : 'Ainda não sincronizada'}
+                </dd>
+              </div>
+            </dl>
+            <p className="mt-4 text-[11px] leading-relaxed text-slate-500">
+              Cada aula reservada, remarcada ou cancelada atualiza sua agenda. Os avisos por e-mail sobre aulas, conteúdos e vínculos saem pela sua conta. A conta do administrador principal também envia os avisos dos professores que não conectaram o Google. Seus compromissos do Google escondem os horários que coincidem com eles. Sem Zoom, a aula recebe um link do Google Meet.
+            </p>
           </div>
-
-          <div className="pt-4 border-t border-slate-100 flex items-center justify-between mt-4">
-            <span className="text-[10px] text-slate-400 font-mono">Status: Sincronizado</span>
-            <Button
-              size="sm"
-              variant={calendarConnected ? 'ghost' : 'primary'}
-              onClick={handleToggleCalendar}
-              leftIcon={calendarConnected ? <Unlink className="w-3.5 h-3.5" /> : <Link className="w-3.5 h-3.5" />}
-            >
-              {calendarConnected ? 'Desconectar Agenda' : 'Conectar Google Agenda'}
+          <div className="mt-4 flex gap-2">
+            <Button className="flex-1" onClick={calendarConnected ? handleSync : handleConnect}
+              isLoading={isSyncingCalendar} leftIcon={<Link className="h-3.5 w-3.5" />}>
+              {calendarConnected ? 'Sincronizar pendentes' : 'Conectar conta Google'}
             </Button>
+            {calendarConnected && (
+              <Button variant="outline" onClick={handleDisconnect} disabled={isSyncingCalendar}>Desconectar</Button>
+            )}
           </div>
         </Card>
       </div>
 
-      {/* Modal: Zoom Room ID Settings */}
-      <Modal
-        isOpen={isZoomModalOpen}
-        onClose={() => setIsZoomModalOpen(false)}
-        title="Configurar Sala Zoom do Docente"
-        description="Você pode utilizar seu ID Pessoal de Reunião (PMI) do Zoom ou links dinâmicos."
-      >
-        <form onSubmit={handleSaveZoomSettings} className="space-y-4 text-xs">
-          <Input
-            label="ID da Reunião Zoom (Personal Meeting ID)"
-            value={tempMeetingId}
-            onChange={(e) => setTempMeetingId(e.target.value)}
-            placeholder="Ex: 984 5120 7841"
-            required
-          />
-          <Input
-            label="Senha da Sala (Passcode)"
-            value={tempPasscode}
-            onChange={(e) => setTempPasscode(e.target.value)}
-            placeholder="Ex: Fluently2026"
-            required
-          />
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="ghost" type="button" onClick={() => setIsZoomModalOpen(false)}>
-              Cancelar
-            </Button>
-            <Button type="submit">Salvar Configuração</Button>
+      <Modal isOpen={isZoomModalOpen} onClose={() => setIsZoomModalOpen(false)}
+        title="Configurar sala Zoom" description="Informe o link da sua sala pessoal ou de uma reunião recorrente.">
+        <form onSubmit={handleSaveZoomSettings} className="space-y-4">
+          <Input label="Link de entrada (https://zoom.us/j/...)" type="url" value={zoomMeetingUrl}
+            onChange={(event) => setZoomMeetingUrl(event.target.value)} required />
+          <Input label="ID da reunião (para abrir o aplicativo)" value={zoomMeetingId}
+            onChange={(event) => setZoomMeetingId(event.target.value)} />
+          <Input label="Senha da sala (opcional)" type="password" value={zoomPasscode}
+            onChange={(event) => setZoomPasscode(event.target.value)} />
+          <p className="text-[11px] text-slate-500">
+            O navegador pode pedir confirmação para abrir o Zoom. Se o aplicativo não estiver instalado, use o link web da reserva.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setIsZoomModalOpen(false)}>Cancelar</Button>
+            <Button type="submit" isLoading={isSavingZoom}>Salvar sala</Button>
           </div>
         </form>
       </Modal>

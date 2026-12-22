@@ -16,7 +16,7 @@ import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firesto
 import { db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
 import { Button } from '../../shared/design-system/Button';
-import { LearningAsset } from '../../shared/types';
+import { LearningAsset, StudentFeedback, StudentMaterial } from '../../shared/types';
 import { useToast } from '../../shared/design-system/Toast';
 import { WordEditor, formatToHtml } from '../../shared/design-system/WordEditor';
 
@@ -55,6 +55,7 @@ export const StudyNotesView: React.FC = () => {
 
   // Materials from teacher
   const [materials, setMaterials] = useState<LearningAsset[]>([]);
+  const [teacherFeedback, setTeacherFeedback] = useState<StudentFeedback[]>([]);
 
   useEffect(() => {
     let isActive = true;
@@ -146,17 +147,46 @@ export const StudyNotesView: React.FC = () => {
         const teacherId = relationshipSnapshot.docs[0]?.data().teacherId;
         if (!teacherId) {
           setMaterials([]);
+          setTeacherFeedback([]);
           return;
         }
 
-        const snap = await getDocs(query(
-          collection(db, 'learningAssets'),
-          where('teacherId', '==', teacherId),
-          where('status', '==', 'published')
+        const [assetsSnapshot, studentMaterialsSnapshot, feedbackSnapshot] = await Promise.all([
+          getDocs(query(
+            collection(db, 'learningAssets'),
+            where('teacherId', '==', teacherId),
+            where('status', '==', 'published')
+          )),
+          getDocs(query(
+            collection(db, 'studentMaterials'),
+            where('studentId', '==', currentUser.uid)
+          )),
+          getDocs(query(collection(db, 'studentFeedback'), where('studentId', '==', currentUser.uid))),
+        ]);
+        const assets = assetsSnapshot.docs.map((document) => (
+          { id: document.id, ...document.data() } as LearningAsset
         ));
-        const list: LearningAsset[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...d.data() } as LearningAsset));
-        setMaterials(list);
+        const individualMaterials = studentMaterialsSnapshot.docs.map((document) => {
+          const material = { id: document.id, ...document.data() } as StudentMaterial;
+          return {
+            id: material.id,
+            title: material.title,
+            description: material.description,
+            teacherId: material.teacherId,
+            assetType: material.assetType,
+            externalUrl: material.externalUrl,
+            mimeType: 'application/octet-stream',
+            sizeBytes: 0,
+            visibility: 'student_only',
+            status: 'published',
+            createdAt: material.createdAt,
+            updatedAt: material.updatedAt,
+          } as LearningAsset;
+        });
+        setMaterials([...assets, ...individualMaterials]);
+        setTeacherFeedback(feedbackSnapshot.docs.map(
+          (document) => ({ id: document.id, ...document.data() } as StudentFeedback)
+        ).sort((left, right) => right.createdAt.localeCompare(left.createdAt)));
       } catch (err) {
         console.error('Could not load study materials:', err);
         error('Não foi possível carregar os materiais de estudo', String(err));
@@ -305,7 +335,7 @@ export const StudyNotesView: React.FC = () => {
                 : 'text-[#64748B] hover:text-[#0F172A]'
             }`}
           >
-            Materiais do Professor ({materials.length})
+            Materiais e feedback ({materials.length + teacherFeedback.length})
           </button>
         </div>
       </div>
@@ -527,6 +557,17 @@ export const StudyNotesView: React.FC = () => {
       ) : (
         /* Teacher Materials Tab - Clean Card Grid */
         <div className="space-y-4">
+          {teacherFeedback.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600">Feedback do professor</h2>
+              {teacherFeedback.map((item) => (
+                <article key={item.id} className="rounded-xl border border-blue-100 bg-blue-50/50 p-4">
+                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-700">{item.content}</p>
+                  <p className="mt-3 text-[10px] text-slate-400">{new Date(item.createdAt).toLocaleString('pt-BR')}</p>
+                </article>
+              ))}
+            </section>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {materials.map((m) => (
               <div

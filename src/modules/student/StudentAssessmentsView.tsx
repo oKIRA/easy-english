@@ -8,15 +8,7 @@ import {
   AlertCircle,
   CheckCircle,
 } from 'lucide-react';
-import {
-  collection,
-  getDocs,
-  doc,
-  setDoc,
-  query,
-  where,
-  serverTimestamp,
-} from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
 import { Assessment, AssessmentResult } from '../../shared/types';
@@ -25,6 +17,7 @@ import { Badge } from '../../shared/design-system/Badge';
 import { Card, CardHeader } from '../../shared/design-system/Card';
 import { Modal } from '../../shared/design-system/Modal';
 import { useToast } from '../../shared/design-system/Toast';
+import { errorText, submitQuiz } from '../../services/schedulingService';
 
 export const StudentAssessmentsView: React.FC = () => {
   const { currentUser } = useAuth();
@@ -44,11 +37,16 @@ export const StudentAssessmentsView: React.FC = () => {
     try {
       setLoading(true);
       // Load available assessments
-      const aSnap = await getDocs(
-        query(collection(db, 'assessments'), where('status', '==', 'published'))
-      );
+      if (!studentId) return;
+      const profile = await getDoc(doc(db, 'users', studentId));
+      const teacherId = profile.data()?.activeTeacherId;
+      const aSnap = teacherId ? await getDocs(query(
+        collection(db, 'assessments'),
+        where('teacherId', '==', teacherId),
+        where('status', '==', 'published')
+      )) : null;
       const aList: Assessment[] = [];
-      aSnap.forEach((d) => aList.push({ id: d.id, ...d.data() } as Assessment));
+      aSnap?.forEach((d) => aList.push({ id: d.id, ...d.data() } as Assessment));
       setAssessments(aList);
 
       // Load my results
@@ -59,7 +57,8 @@ export const StudentAssessmentsView: React.FC = () => {
       rSnap.forEach((d) => rList.push({ id: d.id, ...d.data() } as AssessmentResult));
       setResults(rList);
     } catch (e) {
-      console.warn('Student assessments preview', e);
+      console.error('Failed to load assessments:', e);
+      error('Não foi possível carregar as atividades', errorText(e));
     } finally {
       setLoading(false);
     }
@@ -85,54 +84,13 @@ export const StudentAssessmentsView: React.FC = () => {
 
     try {
       setIsSubmitting(true);
-      let calculatedScore = 0;
-
-      // Calculate score based on correct answers
-      questions.forEach((q) => {
-        if (selectedAnswers[q.id] === q.correctAnswer) {
-          calculatedScore += q.points;
-        }
-      });
-
-      const resultId = `res-${studentId}-${activeQuiz.id}`;
-      const newResult: AssessmentResult = {
-        id: resultId,
-        assessmentId: activeQuiz.id,
-        studentId,
-        teacherId: activeQuiz.teacherId,
-        score: calculatedScore,
-        maxScore: activeQuiz.maxScore,
-        answers: selectedAnswers,
-        feedback: 'Quiz corrigido automaticamente.',
-        status: 'graded',
-        gradedBy: activeQuiz.teacherId,
-        gradedAt: new Date().toISOString(),
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-
-      await setDoc(doc(db, 'assessmentResults', resultId), {
-        ...newResult,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      // Audit Log
-      await setDoc(doc(db, 'auditLogs', `log-${Date.now()}`), {
-        actorId: studentId,
-        actorName: currentUser?.name || 'Aluno',
-        action: 'SUBMIT_ASSESSMENT',
-        entityType: 'assessmentResults',
-        entityId: resultId,
-        metadata: { score: calculatedScore, maxScore: activeQuiz.maxScore },
-        createdAt: new Date().toISOString(),
-      });
-
-      setResults((prev) => [newResult, ...prev.filter((r) => r.assessmentId !== activeQuiz.id)]);
-      setCompletedResult({ score: calculatedScore, maxScore: activeQuiz.maxScore });
-      success('Avaliação concluída e registrada!', `Sua nota foi ${calculatedScore} / ${activeQuiz.maxScore}.`);
+      const result = await submitQuiz({ assessmentId: activeQuiz.id, answers: selectedAnswers });
+      const maxScore = result.maxScore ?? activeQuiz.maxScore;
+      setResults((prev) => [result, ...prev.filter((r) => r.assessmentId !== activeQuiz.id)]);
+      setCompletedResult({ score: result.score, maxScore });
+      success('Avaliação concluída e registrada!', `Sua nota foi ${result.score} / ${maxScore}.`);
     } catch (err) {
-      error('Falha ao enviar respostas');
+      error('Falha ao enviar respostas', errorText(err));
     } finally {
       setIsSubmitting(false);
     }

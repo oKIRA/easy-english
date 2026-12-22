@@ -18,9 +18,12 @@ import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
 import { Booking } from '../../shared/types';
 import { useToast } from '../../shared/design-system/Toast';
+import { useTeacherAgenda } from './useTeacherAgenda';
+import { TeacherWeekCalendar } from './TeacherWeekCalendar';
 
 export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }> = ({ onNavigate }) => {
   const { currentUser } = useAuth();
+  const agenda = useTeacherAgenda(currentUser?.uid || '');
   const [stats, setStats] = useState({
     studentsCount: 0,
     confirmedBookings: 0,
@@ -82,6 +85,18 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
   const storagePercent = stats.storageLimitBytes
     ? Math.round((stats.storageUsedBytes / stats.storageLimitBytes) * 100)
     : 0;
+  const handleStartLesson = () => {
+    if (!nextBooking) {
+      onNavigate('schedule');
+      return;
+    }
+    const zoomUrl = nextBooking.zoomStartUrl || nextBooking.zoomJoinUrl || nextBooking.meetUrl;
+    if (zoomUrl) {
+      window.open(zoomUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    onNavigate('integrations');
+  };
 
   return (
     <div className="space-y-6 text-left">
@@ -113,13 +128,15 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
           <Button
             size="sm"
             variant="outline"
-            onClick={() => onNavigate('courses')}
-            leftIcon={<BookOpen className="w-4 h-4" />}
+            onClick={handleStartLesson}
+            leftIcon={<Video className="w-4 h-4" />}
           >
-            Criar Aula
+            Iniciar aula
           </Button>
         </div>
       </div>
+
+      <TeacherWeekCalendar agenda={agenda} onConnectGoogle={() => onNavigate('integrations')} />
 
       {/* Metrics Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -181,19 +198,19 @@ export const TeacherOverview: React.FC<{ onNavigate: (viewId: string) => void }>
                 </div>
               </div>
 
-              {nextBooking.zoomJoinUrl && (
+              {(nextBooking.zoomJoinUrl || nextBooking.meetUrl) && (
                 <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs text-slate-600 font-mono">
-                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">Zoom ID:</span>
-                    <span>{nextBooking.zoomMeetingId || 'Zoom'}</span>
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">Sala:</span>
+                    <span>{nextBooking.zoomJoinUrl ? nextBooking.zoomMeetingId || 'Zoom' : 'Google Meet'}</span>
                   </div>
                   <a
-                    href={nextBooking.zoomJoinUrl}
+                    href={nextBooking.zoomJoinUrl || nextBooking.meetUrl || undefined}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 shadow-sm transition-colors"
                   >
-                    <Video className="w-4 h-4" /> Iniciar Sala Zoom
+                    <Video className="w-4 h-4" /> Abrir sala
                   </a>
                 </div>
               )}

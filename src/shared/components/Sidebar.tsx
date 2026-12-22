@@ -16,6 +16,7 @@ import {
   ChevronLeft,
   ChevronRight,
   LogOut,
+  Trash2,
 } from 'lucide-react';
 import { useAuth } from '../../modules/auth/AuthContext';
 import { Badge } from '../design-system/Badge';
@@ -46,7 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'notes', label: 'Materiais e anotações', icon: <FileText className="w-4 h-4" /> },
     { id: 'assessments', label: 'Atividades e tarefas', icon: <CheckSquare className="w-4 h-4" /> },
     { id: 'schedule', label: 'Agenda', icon: <Calendar className="w-4 h-4" /> },
-    { id: 'progress', label: 'Progresso', icon: <BarChart3 className="w-4 h-4" /> },
+    { id: 'progress', label: 'Meu dashboard', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'my_teacher', label: 'Professores', icon: <GraduationCap className="w-4 h-4" /> },
     { id: 'settings', label: 'Configurações', icon: <Settings className="w-4 h-4" /> },
   ];
@@ -54,8 +55,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const teacherNav = [
     { id: 'overview', label: 'Visão geral', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'courses', label: 'Meus cursos e aulas', icon: <BookOpen className="w-4 h-4" /> },
-    { id: 'notes', label: 'Materiais e anotações', icon: <FileText className="w-4 h-4" /> },
-    { id: 'assessments', label: 'Atividades e tarefas', icon: <CheckSquare className="w-4 h-4" /> },
+    { id: 'notes', label: 'Área do Professor', icon: <FileText className="w-4 h-4" /> },
+    { id: 'assessments', label: 'Dashboard dos alunos', icon: <CheckSquare className="w-4 h-4" /> },
     { id: 'schedule', label: 'Agenda e horários', icon: <Calendar className="w-4 h-4" /> },
     { id: 'students', label: 'Alunos', icon: <Users className="w-4 h-4" /> },
     { id: 'media', label: 'Vídeos e gravação', icon: <Video className="w-4 h-4" /> },
@@ -66,9 +67,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'overview', label: 'Visão geral', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'users', label: 'Usuários e permissões', icon: <Users className="w-4 h-4" /> },
     { id: 'relationships', label: 'Vínculos aluno-professor', icon: <Link2 className="w-4 h-4" /> },
-    { id: 'notes', label: 'Materiais e anotações', icon: <FileText className="w-4 h-4" /> },
+    { id: 'notes', label: 'Área do Professor', icon: <FileText className="w-4 h-4" /> },
     { id: 'storage', label: 'Cotas e armazenamento', icon: <HardDrive className="w-4 h-4" /> },
     { id: 'audit', label: 'Logs de auditoria', icon: <FileCheck2 className="w-4 h-4" /> },
+    { id: 'data', label: 'Excluir dados', icon: <Trash2 className="w-4 h-4" /> },
     { id: 'settings', label: 'Configurações', icon: <Settings className="w-4 h-4" /> },
   ];
 

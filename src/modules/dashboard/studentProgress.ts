@@ -1,0 +1,27 @@
+import { useEffect, useState } from 'react';
+import { deleteField, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { db } from '../../infrastructure/firebase/firebase';
+
+export const lessonKey = (lessonId: string) => `lesson-${lessonId}`;
+
+/** O que o aluno já marcou como feito: chave do item -> data em que marcou. */
+export function useStudentProgress(studentId: string) {
+  const [done, setDone] = useState<Record<string, string>>({});
+  const [progressError, setProgressError] = useState('');
+  useEffect(() => {
+    setDone({});
+    setProgressError('');
+    if (!studentId) return undefined;
+    return onSnapshot(doc(db, 'studentProgress', studentId),
+      (snapshot) => setDone(snapshot.data()?.done || {}),
+      (error) => setProgressError(error.message));
+  }, [studentId]);
+
+  const setItemDone = (key: string, isDone: boolean) => setDoc(doc(db, 'studentProgress', studentId), {
+    studentId,
+    done: { [key]: isDone ? new Date().toISOString() : deleteField() },
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
+
+  return { done, setItemDone, progressError };
+}

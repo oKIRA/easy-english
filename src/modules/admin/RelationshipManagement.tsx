@@ -62,7 +62,7 @@ export const RelationshipManagement: React.FC = () => {
       const sList: User[] = [];
       usersSnap.forEach((d) => {
         const u = { uid: d.id, ...d.data() } as User;
-        if (u.role === 'teacher') tList.push(u);
+        if (u.role === 'teacher' || u.role === 'admin') tList.push(u); // Administrador também pode dar aulas.
         if (u.role === 'student') sList.push(u);
       });
 

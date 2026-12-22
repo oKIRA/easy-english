@@ -17,8 +17,13 @@ import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
 import { AuditLog } from '../../shared/types';
 import { useToast } from '../../shared/design-system/Toast';
+import { useAuth } from '../auth/AuthContext';
+import { TeacherWeekCalendar } from '../teacher/TeacherWeekCalendar';
+import { useTeacherAgenda } from '../teacher/useTeacherAgenda';
 
 export const AdminOverview: React.FC<{ onNavigate: (viewId: string) => void }> = ({ onNavigate }) => {
+  const { currentUser } = useAuth();
+  const agenda = useTeacherAgenda(currentUser?.uid || '');
   const [stats, setStats] = useState({
     totalUsers: 0,
     teachersCount: 0,
@@ -105,6 +110,8 @@ export const AdminOverview: React.FC<{ onNavigate: (viewId: string) => void }> =
           </Button>
         </div>
       </div>
+
+      <TeacherWeekCalendar agenda={agenda} onConnectGoogle={() => onNavigate('integrations')} />
 
       {/* Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">

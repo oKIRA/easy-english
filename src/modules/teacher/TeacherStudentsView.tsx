@@ -20,6 +20,8 @@ import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
 import { Modal } from '../../shared/design-system/Modal';
 import { useToast } from '../../shared/design-system/Toast';
+import { LinkRequestList, usePendingLinkRequests } from '../../shared/components/LinkRequestList';
+import { InviteStudentButton } from './InviteStudentButton';
 
 export const TeacherStudentsView: React.FC = () => {
   const { currentUser, activeRole } = useAuth();
@@ -34,6 +36,7 @@ export const TeacherStudentsView: React.FC = () => {
   const [isSavingNotes, setIsSavingNotes] = useState(false);
 
   const { success, error } = useToast();
+  const requests = usePendingLinkRequests();
 
   const loadStudentsData = async () => {
     try {
@@ -155,16 +158,18 @@ export const TeacherStudentsView: React.FC = () => {
   return (
     <div className="space-y-6 text-left">
       {/* Header */}
-      <div>
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"><div>
         <h1 className="text-xl font-bold text-slate-900 tracking-tight">
           {activeRole === 'admin' ? 'Todos os Alunos' : 'Meus Alunos'}
         </h1>
         <p className="text-xs text-slate-500 mt-1">
           {activeRole === 'admin'
             ? 'Visualize os perfis de todos os alunos cadastrados e seus vínculos ativos.'
-            : 'Visualize somente os alunos vinculados ao seu perfil.'}
+            : 'Convide alunos, responda aos pedidos e acompanhe quem está vinculado a você.'}
         </p>
-      </div>
+      </div><InviteStudentButton /></div>
+
+      <LinkRequestList requests={requests} onAccepted={() => void loadStudentsData()} />
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
         <table className="min-w-full divide-y divide-slate-200 text-left text-xs">

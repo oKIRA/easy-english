@@ -142,9 +142,9 @@ export const StudentOverview: React.FC<{ onNavigate: (viewId: string) => void }>
                 {new Date(nextBooking.startAt).toLocaleString('pt-BR')}
               </p>
               <p className="text-xs text-slate-500">{nextBooking.notes || 'Sem observações.'}</p>
-              {nextBooking.zoomJoinUrl && (
+              {(nextBooking.zoomJoinUrl || nextBooking.meetUrl) && (
                 <a
-                  href={nextBooking.zoomJoinUrl}
+                  href={nextBooking.zoomJoinUrl || nextBooking.meetUrl || undefined}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-block text-xs font-semibold text-blue-600 hover:text-blue-800"
