@@ -187,7 +187,7 @@ export const rescheduleBooking = callable({}, (uid, { bookingId, startAt }) =>
 export const submitQuiz = callable({}, (uid, { assessmentId, answers }) =>
   submitAssessment(db, { studentId: uid, assessmentId: requireText(assessmentId, 'assessmentId'), answers }));
 
-const APP_URL = 'https://project-0b7fa24f-789e-42eb-980.web.app';
+const APP_URL = 'https://easyenglish-app.web.app';
 
 /** Sem nenhuma conta conectada para enviar o aviso, o pedido vale do mesmo jeito. */
 async function emailLink(request) {

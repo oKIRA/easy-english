@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "easyenglish-app",
     "public": "dist",
     "ignore": [
       "firebase.json",
