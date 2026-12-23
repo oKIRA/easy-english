@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   FileText,
   Download,
+  MessageCircleQuestion,
   FileSpreadsheet,
   Music,
-  ExternalLink,
   File,
   Search,
 } from 'lucide-react';
@@ -16,6 +16,7 @@ import { Card } from '../../shared/design-system/Card';
 import { Badge } from '../../shared/design-system/Badge';
 import { Input } from '../../shared/design-system/Input';
 import { useToast } from '../../shared/design-system/Toast';
+import { StudentQuestions } from '../questions/StudentQuestions';
 
 export const StudentMaterialsView: React.FC = () => {
   const { currentUser } = useAuth();
@@ -26,6 +27,9 @@ export const StudentMaterialsView: React.FC = () => {
   const [feedback, setFeedback] = useState<StudentFeedback[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [teacherId, setTeacherId] = useState('');
+  const [questionTitle, setQuestionTitle] = useState('');
+  const questionInput = useRef<HTMLTextAreaElement>(null);
   const { error } = useToast();
 
   useEffect(() => {
@@ -48,6 +52,7 @@ export const StudentMaterialsView: React.FC = () => {
         );
 
         const teacherId = relSnap.docs[0]?.data().teacherId as string | undefined;
+        setTeacherId(teacherId || '');
         if (!teacherId) {
           setMaterials([]);
           setStudentMaterials([]);
@@ -97,6 +102,12 @@ export const StudentMaterialsView: React.FC = () => {
       || (material.description || '').toLowerCase().includes(search.toLowerCase())
   );
 
+  const askAbout = (title: string) => {
+    setQuestionTitle(title);
+    questionInput.current?.scrollIntoView({ block: 'center' });
+    questionInput.current?.focus({ preventScroll: true });
+  };
+
   const getAssetIcon = (type: string) => {
     switch (type) {
       case 'pdf':
@@ -115,9 +126,9 @@ export const StudentMaterialsView: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Materiais Didáticos de Apoio</h1>
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Materiais e perguntas</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Arquivos, guias práticos e materiais de leitura disponibilizados pelo seu professor mentor.
+            Veja o conteúdo que seu professor compartilhou e tire suas dúvidas com ele.
           </p>
         </div>
         <div className="w-full sm:w-72">
@@ -132,7 +143,7 @@ export const StudentMaterialsView: React.FC = () => {
 
       {feedback.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Feedback do professor</h2>
+          <h2 className="text-sm font-bold text-slate-900">Feedback do professor</h2>
           <div className="grid gap-3 md:grid-cols-2">
             {feedback.map((item) => (
               <Card key={item.id}>
@@ -167,9 +178,10 @@ export const StudentMaterialsView: React.FC = () => {
               </div>
 
               <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-xs mt-4">
-                <span className="text-[10px] text-slate-400 font-mono">
-                  {('sizeBytes' in m ? (m.sizeBytes / 1024).toFixed(0) : '—')} KB
-                </span>
+                <button type="button" onClick={() => askAbout(m.title)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 font-semibold text-slate-600 hover:bg-slate-100">
+                  <MessageCircleQuestion className="w-3.5 h-3.5" /> Perguntar
+                </button>
                 <a
                   href={m.externalUrl || '#'}
                   target="_blank"
@@ -187,6 +199,11 @@ export const StudentMaterialsView: React.FC = () => {
           </div>
         )}
       </div>
+
+      {studentId && teacherId && (
+        <StudentQuestions studentId={studentId} studentName={currentUser?.name || ''} teacherId={teacherId}
+          title={questionTitle} onTitleChange={setQuestionTitle} inputRef={questionInput} />
+      )}
     </div>
   );
 };

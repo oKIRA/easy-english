@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Award,
   CheckCircle2,
-  Clock,
   Edit2,
-  FileCheck,
+  Eye,
+  EyeOff,
+  Plus,
+  Trash2,
   UserCheck,
-  HelpCircle,
 } from 'lucide-react';
 import {
   collection,
@@ -24,11 +24,13 @@ import { useAuth } from '../auth/AuthContext';
 import { Assessment, AssessmentResult } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
-import { Card, CardHeader } from '../../shared/design-system/Card';
+import { Card } from '../../shared/design-system/Card';
 import { Modal } from '../../shared/design-system/Modal';
-import { Input } from '../../shared/design-system/Input';
+import { ActionMenu } from '../../shared/design-system/ActionMenu';
 import { Tabs } from '../../shared/design-system/Tabs';
 import { useToast } from '../../shared/design-system/Toast';
+import { AssessmentEditor } from './AssessmentEditor';
+import { ConfirmDelete, DeleteTarget } from './ConfirmDelete';
 import { TeacherDashboards } from '../dashboard/TeacherDashboards';
 
 export const TeacherAssessmentsView: React.FC = () => {
@@ -41,10 +43,14 @@ export const TeacherAssessmentsView: React.FC = () => {
   const [studentNames, setStudentNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
 
+  const [editing, setEditing] = useState<Assessment | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+
   // Grade Modal
   const [selectedResult, setSelectedResult] = useState<AssessmentResult | null>(null);
-  const [gradeScore, setGradeScore] = useState(90);
+  const [gradeScore, setGradeScore] = useState(0);
   const [gradeFeedback, setGradeFeedback] = useState('');
+  const [answerKey, setAnswerKey] = useState<Record<string, string>>({});
   const [isGrading, setIsGrading] = useState(false);
 
   const { success, error } = useToast();
@@ -110,17 +116,6 @@ export const TeacherAssessmentsView: React.FC = () => {
         updatedAt: serverTimestamp(),
       });
 
-      // Send student notification
-      await setDoc(doc(db, 'notifications', `notif-${Date.now()}`), {
-        userId: selectedResult.studentId,
-        type: 'new_grade',
-        title: 'Nova Nota Disponível',
-        message: `Sua avaliação foi corrigida pelo Prof. ${currentUser?.name || 'Docente'}. Nota: ${score}/${maxScore}.`,
-        relatedEntityId: selectedResult.id,
-        readAt: null,
-        createdAt: new Date().toISOString(),
-      });
-
       // Audit Log
       await setDoc(doc(db, 'auditLogs', `log-${Date.now()}`), {
         actorId: teacherId,
@@ -142,7 +137,7 @@ export const TeacherAssessmentsView: React.FC = () => {
       );
 
       setSelectedResult(null);
-      success('Avaliação corrigida!', 'Nota e feedback registrados com notificação enviada ao estudante.');
+      success('Avaliação corrigida!', 'O aluno já vê a nota e o feedback.');
     } catch (err) {
       error('Erro ao registrar nota', String(err));
     } finally {
@@ -152,8 +147,23 @@ export const TeacherAssessmentsView: React.FC = () => {
 
   const openGradeModal = (res: AssessmentResult) => {
     setSelectedResult(res);
-    setGradeScore(res.score ?? Math.min(85, res.maxScore ?? 100));
+    setGradeScore(res.score ?? 0);
     setGradeFeedback(res.feedback || '');
+    setAnswerKey({});
+    getDoc(doc(db, 'assessmentKeys', res.assessmentId))
+      .then((key) => setAnswerKey(key.data()?.answers || {}))
+      .catch((keyError) => console.error('Failed to load answer key:', keyError));
+  };
+
+  const toggleStatus = async (assessment: Assessment) => {
+    const status = assessment.status === 'published' ? 'draft' : 'published';
+    try {
+      await updateDoc(doc(db, 'assessments', assessment.id), { status, updatedAt: serverTimestamp() });
+      setAssessments((prev) => prev.map((a) => (a.id === assessment.id ? { ...a, status } : a)));
+      success(status === 'published' ? 'Avaliação publicada' : 'Avaliação em rascunho');
+    } catch (statusError) {
+      error('Não foi possível alterar a avaliação', String(statusError));
+    }
   };
 
   return (
@@ -163,7 +173,7 @@ export const TeacherAssessmentsView: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">Dashboard dos alunos</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Monte o dashboard de cada aluno e acompanhe o que ele já fez.
+            Monte o dashboard de cada aluno, crie avaliações e corrija as respostas.
           </p>
         </div>
       </div>
@@ -245,45 +255,78 @@ export const TeacherAssessmentsView: React.FC = () => {
 
       {/* Tab 2: Assessments created */}
       {activeTab === 'assessments' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {assessments.map((a) => (
-            <Card key={a.id} className="flex flex-col justify-between hoverable">
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <Badge variant="blue" className="uppercase" size="sm">
-                    {a.assessmentType}
-                  </Badge>
-                  <span className="text-[10px] text-slate-400 font-semibold">
-                    Pontos Máx: {a.maxScore}
-                  </span>
-                </div>
-                <h3 className="text-xs font-bold text-slate-900">{a.title}</h3>
-                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">{a.description}</p>
-                <div className="mt-3 text-[10px] text-slate-400 flex items-center gap-1">
-                  <HelpCircle className="w-3.5 h-3.5" />
-                  <span>{a.questions?.length || 0} questões interativas</span>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs mt-4">
-                <span className="text-[10px] text-emerald-600 font-semibold">Publicado</span>
-                <Badge variant="slate" size="sm">
-                  Ativo
-                </Badge>
-              </div>
-            </Card>
-          ))}
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <Button size="sm" onClick={() => setEditing('new')} leftIcon={<Plus className="w-3.5 h-3.5" />}>Nova avaliação</Button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {assessments.map((a) => {
+              const isPublished = a.status === 'published';
+              return (
+                <Card key={a.id} className="flex flex-col justify-between">
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <Badge variant={isPublished ? 'emerald' : 'amber'} size="sm">{isPublished ? 'Publicada' : 'Rascunho'}</Badge>
+                      <ActionMenu label={`Opções de ${a.title}`} className="text-slate-500" actions={[
+                        { label: 'Editar', icon: Edit2, onClick: () => setEditing(a) },
+                        { label: isPublished ? 'Voltar para rascunho' : 'Publicar', icon: isPublished ? EyeOff : Eye, onClick: () => void toggleStatus(a) },
+                        { label: 'Excluir', icon: Trash2, danger: true, onClick: () => setDeleting({
+                          collection: 'assessments', id: a.id, name: a.title,
+                          consequence: 'As respostas e notas dos alunos nesta avaliação também serão apagadas.',
+                        }) },
+                      ]} />
+                    </div>
+                    <h3 className="text-sm font-bold text-slate-900">{a.title}</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-500">{a.description}</p>
+                  </div>
+                  <p className="mt-4 border-t border-slate-100 pt-3 text-[11px] text-slate-500">
+                    {a.questions?.length || 0} pergunta(s) · {a.maxScore} pontos · {results.filter((r) => r.assessmentId === a.id).length} envio(s)
+                  </p>
+                </Card>
+              );
+            })}
+          </div>
+          {!assessments.length && (
+            <p className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-xs text-slate-500">
+              {loading ? 'Carregando avaliações...' : 'Nenhuma avaliação criada ainda.'}
+            </p>
+          )}
         </div>
       )}
+
+      {editing && (
+        <AssessmentEditor key={editing === 'new' ? 'new' : editing.id} teacherId={teacherId}
+          assessment={editing === 'new' ? null : editing} onClose={() => setEditing(null)}
+          onSaved={(saved) => setAssessments((prev) => [saved, ...prev.filter((a) => a.id !== saved.id)])} />
+      )}
+      <ConfirmDelete target={deleting} onClose={() => setDeleting(null)} onDeleted={({ id }) => {
+        setAssessments((prev) => prev.filter((a) => a.id !== id));
+        setResults((prev) => prev.filter((r) => r.assessmentId !== id));
+      }} />
 
       {/* Modal: Grade Submission */}
       <Modal
         isOpen={Boolean(selectedResult)}
         onClose={() => setSelectedResult(null)}
         title="Atribuir Nota & Feedback Pedagógico"
-        description="Preserva o histórico de alterações para a integridade acadêmica."
+        maxWidth="2xl"
       >
         <div className="space-y-4 text-xs">
+          {(assessments.find((a) => a.id === selectedResult?.assessmentId)?.questions || []).map((question, index) => {
+            const given = selectedResult?.answers?.[question.id];
+            const correct = answerKey[question.id];
+            return (
+              <div key={question.id} className="rounded-xl border border-slate-200 p-3">
+                <p className="font-semibold text-slate-900">{index + 1}. {question.prompt} <span className="font-normal text-slate-500">({question.points} pontos)</span></p>
+                <p className="mt-1.5 whitespace-pre-wrap break-words text-slate-700">{given || 'Sem resposta'}</p>
+                {correct && (
+                  <p className={`mt-1.5 font-semibold ${given === correct ? 'text-emerald-700' : 'text-rose-700'}`}>
+                    {given === correct ? 'Correta' : `Errada. Resposta certa: ${correct}`}
+                  </p>
+                )}
+              </div>
+            );
+          })}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Nota Final (0 a {selectedResult?.maxScore ?? 100})

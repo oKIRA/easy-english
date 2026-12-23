@@ -45,15 +45,6 @@ async function openRequest(db, { teacher, student, email, initiatedBy, message }
       createdAt: new Date().toISOString(), respondedAt: null,
     };
     tx.set(ref, request);
-    const target = initiatedBy === 'student' ? teacher.id : student?.id;
-    if (target) {
-      tx.set(db.collection('notifications').doc(), {
-        userId: target, type: 'system', relatedEntityId: ref.id, readAt: null, createdAt: request.createdAt,
-        title: initiatedBy === 'student' ? 'Novo pedido de aluno' : 'Convite de professor',
-        message: initiatedBy === 'student'
-          ? `${request.studentName || email} quer ser seu aluno.` : `${request.teacherName} convidou você para ser aluno.`,
-      });
-    }
     return request;
   });
 }
@@ -143,12 +134,6 @@ export async function respondLink(db, { uid, id, action }) {
     tx.update(student.ref, { activeTeacherId: request.teacherId, updatedAt: FieldValue.serverTimestamp() });
     const accepted = { status: 'accepted', respondedAt: now, studentId: student.id, studentName: student.data().name || '' };
     tx.update(ref, accepted);
-    for (const [userId, name] of [[student.id, request.teacherName], [request.teacherId, accepted.studentName || request.studentEmail]]) {
-      tx.set(db.collection('notifications').doc(), {
-        userId, type: 'system', title: 'Vínculo confirmado', message: `Você e ${name} agora estão vinculados.`,
-        relatedEntityId: link.id, readAt: null, createdAt: now,
-      });
-    }
     tx.set(db.collection('auditLogs').doc(), {
       actorId: uid, actorName: actor?.name || '', action: 'ACCEPT_LINK_REQUEST', entityType: 'teacherStudentRelationships',
       entityId: link.id, metadata: { studentId: student.id, teacherId: request.teacherId }, createdAt: now,

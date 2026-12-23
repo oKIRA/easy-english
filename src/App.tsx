@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { AuthProvider, useAuth } from './modules/auth/AuthContext';
+import { AuthProvider, UNVERIFIED_MESSAGE, useAuth } from './modules/auth/AuthContext';
 import { ToastProvider, useToast } from './shared/design-system/Toast';
 import { Topbar } from './shared/components/Topbar';
 import { Sidebar } from './shared/components/Sidebar';
@@ -41,15 +41,16 @@ import { StudentAssessmentsView } from './modules/student/StudentAssessmentsView
 import { StudentIntegrationsView } from './modules/student/StudentIntegrationsView';
 import { StudentProgressView } from './modules/student/StudentProgressView';
 
-// Shared Study Notes (Lovable Note-Taking inspired)
-import { StudyNotesView } from './modules/notes/StudyNotesView';
+import { TeacherQuestionsView } from './modules/questions/TeacherQuestionsView';
+import { useTeacherQuestions } from './modules/questions/useTeacherQuestions';
 
 function MainAppShell() {
-  const { activeRole, isAdmin } = useAuth();
+  const { currentUser, activeRole, isAdmin } = useAuth();
   const [currentView, setCurrentView] = useState('overview');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [globalSearch, setGlobalSearch] = useState('');
+  const questions = useTeacherQuestions(activeRole === 'student' ? null : currentUser!.uid);
+  const openQuestions = questions.filter((question) => question.status === 'open').length;
 
   // When role changes, reset to overview of that role
   useEffect(() => {
@@ -61,7 +62,7 @@ function MainAppShell() {
     courses: activeRole === 'student' ? 'Meus estudos' : 'Cursos e Aulas',
     notes: activeRole === 'teacher' || activeRole === 'admin'
       ? 'Área do Professor'
-      : 'Materiais e Anotações',
+      : 'Materiais e perguntas',
     assessments: activeRole === 'student' ? 'Atividades e tarefas' : 'Dashboard dos alunos',
     schedule: 'Agenda',
     booking: 'Agenda',
@@ -69,9 +70,10 @@ function MainAppShell() {
     my_teacher: 'Meu Professor Mentor',
     teachers: 'Professores',
     students: 'Alunos',
+    questions: 'Perguntas dos alunos',
     users: 'Usuários e permissões',
     relationships: 'Vínculos aluno-professor',
-    storage: 'Cotas e armazenamento',
+    storage: 'Armazenamento',
     media: 'Vídeos e gravação',
     audit: 'Logs de auditoria',
     data: 'Excluir dados',
@@ -106,6 +108,8 @@ function MainAppShell() {
           return <TeacherCoursesView />;
         case 'media':
           return <TeacherMediaView />;
+        case 'questions':
+          return <TeacherQuestionsView questions={questions} />;
         case 'assessments':
           return <TeacherAssessmentsView />;
         case 'schedule':
@@ -133,6 +137,8 @@ function MainAppShell() {
           return <TeacherMaterialsView />;
         case 'media':
           return <TeacherMediaView />;
+        case 'questions':
+          return <TeacherQuestionsView questions={questions} />;
         case 'assessments':
           return <TeacherAssessmentsView />;
         case 'schedule':
@@ -152,7 +158,7 @@ function MainAppShell() {
       case 'courses':
         return <StudentCoursesView />;
       case 'notes':
-        return <StudyNotesView />;
+        return <StudentMaterialsView />;
       case 'assessments':
         return <StudentAssessmentsView />;
       case 'schedule':
@@ -176,8 +182,8 @@ function MainAppShell() {
         <Topbar
           currentViewTitle={viewTitles[currentView] || 'Visão geral'}
           onMenuToggle={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-          searchQuery={globalSearch}
-          onSearchChange={setGlobalSearch}
+          openQuestions={openQuestions}
+          onOpenQuestions={() => setCurrentView('questions')}
         />
 
         <div className="flex-1 flex w-full min-h-0">
@@ -188,6 +194,7 @@ function MainAppShell() {
             onClose={() => setIsMobileMenuOpen(false)}
             isCollapsed={isSidebarCollapsed}
             onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+            openQuestions={openQuestions}
           />
 
           <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8 w-full overflow-x-hidden">
@@ -200,7 +207,7 @@ function MainAppShell() {
 }
 
 function AuthScreen() {
-  const { authError, createAccountWithEmail, signInWithEmail, signInWithGoogle } = useAuth();
+  const { authError, createAccountWithEmail, signInWithEmail, signInWithGoogle, resetPassword, resendVerification } = useAuth();
   const { error } = useToast();
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isCreatingAccount, setIsCreatingAccount] = useState(false);
@@ -209,6 +216,7 @@ function AuthScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [notice, setNotice] = useState('');
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
 
   const handleEmailAuth = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -232,6 +240,34 @@ function AuthScreen() {
       setIsSigningIn(false);
     }
   };
+
+  const sendEmail = async (action: () => Promise<string>) => {
+    setNotice('');
+    try {
+      setIsSendingEmail(true);
+      setNotice(await action());
+    } catch (err) {
+      error('Não foi possível enviar o e-mail', err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsSendingEmail(false);
+    }
+  };
+
+  const handleForgotPassword = () => {
+    if (!email.trim()) {
+      error('Digite seu e-mail', 'Preencha o campo E-mail e clique de novo em "Esqueci minha senha".');
+      return;
+    }
+    void sendEmail(async () => {
+      await resetPassword(email);
+      return 'Se houver uma conta com este e-mail, você vai receber um link para criar uma nova senha. Olhe também a caixa de spam.';
+    });
+  };
+
+  const handleResendVerification = () => void sendEmail(async () => (
+    await resendVerification(email, password)
+      ? 'Enviamos um novo link de confirmação. Olhe também a caixa de spam.'
+      : 'Seu e-mail já está confirmado. Entrando...'));
 
   const handleGoogleSignIn = async () => {
     try {
@@ -268,6 +304,12 @@ function AuthScreen() {
               </a>
             )}
           </p>
+        )}
+        {authError === UNVERIFIED_MESSAGE && !isSignUp && email && password && (
+          <button type="button" onClick={handleResendVerification} disabled={isSendingEmail}
+            className="text-xs font-semibold text-blue-700 hover:text-blue-900 disabled:opacity-50">
+            Reenviar e-mail de confirmação
+          </button>
         )}
         {notice && (
           <p role="status" className="max-w-md rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-left text-xs text-emerald-800">
@@ -326,6 +368,12 @@ function AuthScreen() {
           >
             {isSignUp ? 'Criar conta' : 'Entrar com e-mail'}
           </Button>
+          {!isSignUp && (
+            <button type="button" onClick={handleForgotPassword} disabled={isSendingEmail}
+              className="w-full text-center text-xs font-semibold text-blue-700 hover:text-blue-900 disabled:opacity-50">
+              Esqueci minha senha
+            </button>
+          )}
         </form>
         <div className="w-full max-w-sm space-y-3">
           <button

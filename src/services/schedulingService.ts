@@ -15,7 +15,7 @@ export type OpenSlot = Pick<AvailabilitySlot, 'id' | 'teacherId' | 'startAt' | '
 
 const functions = getFunctions(app, 'us-west1');
 
-function callable<Input, Output>(name: string) {
+export function callable<Input, Output>(name: string) {
   const invoke = httpsCallable<Input, Output>(functions, name);
   return async (input: Input): Promise<Output> => (await invoke(input)).data;
 }
@@ -28,6 +28,8 @@ export const cancelBooking = callable<{ bookingId: string }, { status: string }>
 export const rescheduleBooking = callable<{ bookingId: string; startAt: string }, {
   startAt: string; endAt: string;
 }>('rescheduleBooking');
+/** Desfaz uma aula marcada como feita por engano. */
+export const reopenBooking = callable<{ bookingId: string }, { status: string }>('reopenBooking');
 export const getGoogleAgenda = callable<{ timeMin: string; timeMax: string }, {
   connected: boolean; events: GoogleAgendaEvent[];
 }>('getGoogleAgenda');

@@ -9,7 +9,6 @@ import {
   FastForward,
   CheckCircle,
   AlertCircle,
-  RefreshCw,
   ExternalLink,
   Youtube,
   Film
@@ -23,10 +22,6 @@ export interface VideoPlayerProps {
   className?: string;
 }
 
-// Reliable, verified public video stream for educational demos
-const RELIABLE_FALLBACK_VIDEO = 'https://vjs.zencdn.net/v/oceans.mp4';
-const SECONDARY_FALLBACK_VIDEO = 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4';
-
 interface ParsedSource {
   type: 'youtube' | 'vimeo' | 'html5';
   embedUrl?: string;
@@ -35,22 +30,7 @@ interface ParsedSource {
 }
 
 function parseVideoSource(rawUrl: string): ParsedSource {
-  if (!rawUrl || typeof rawUrl !== 'string') {
-    return {
-      type: 'html5',
-      directUrl: RELIABLE_FALLBACK_VIDEO
-    };
-  }
-
   const trimmed = rawUrl.trim();
-
-  // If pointing to the deprecated/forbidden gtv-videos-bucket sample
-  if (trimmed.includes('commondatastorage.googleapis.com/gtv-videos-bucket')) {
-    return {
-      type: 'html5',
-      directUrl: RELIABLE_FALLBACK_VIDEO
-    };
-  }
 
   // YouTube parser (supports youtu.be, youtube.com/watch?v=, youtube.com/embed/, youtube.com/shorts/)
   const ytRegex = /(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=|shorts\/))([\w-]{11})/;
@@ -221,17 +201,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const handleSwitchToDemo = (fallbackUrl: string) => {
-    setActiveDirectUrl(fallbackUrl);
-    setHasError(false);
-    setErrorMessage(null);
-    if (videoRef.current) {
-      videoRef.current.src = fallbackUrl;
-      videoRef.current.load();
-      videoRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
-    }
-  };
-
   // --- Render YouTube / Vimeo Embed ---
   if (parsed.type === 'youtube' || parsed.type === 'vimeo') {
     return (
@@ -316,20 +285,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <button
-              onClick={() => handleSwitchToDemo(RELIABLE_FALLBACK_VIDEO)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Carregar Vídeo Demo (Oceans MP4)
-            </button>
-            <button
-              onClick={() => handleSwitchToDemo(SECONDARY_FALLBACK_VIDEO)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors"
-            >
-              <Film className="w-3.5 h-3.5" />
-              Demo 2 (MDN Flower)
-            </button>
             {activeDirectUrl && (
               <a
                 href={activeDirectUrl}

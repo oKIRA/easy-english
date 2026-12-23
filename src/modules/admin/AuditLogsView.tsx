@@ -24,7 +24,7 @@ export const AuditLogsView: React.FC = () => {
     async function fetchLogs() {
       try {
         setLoading(true);
-        const q = query(collection(db, 'auditLogs'), limit(50));
+        const q = query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(50));
         const snap = await getDocs(q);
         const list: AuditLog[] = [];
         snap.forEach((d) => list.push({ id: d.id, ...d.data() } as AuditLog));
@@ -46,8 +46,8 @@ export const AuditLogsView: React.FC = () => {
   );
 
   const getActionBadge = (action: string) => {
-    if (action.includes('ASSIGN')) return <Badge variant="purple">Vínculo</Badge>;
     if (action.includes('UNASSIGN')) return <Badge variant="rose">Desvinculação</Badge>;
+    if (action.includes('ASSIGN')) return <Badge variant="purple">Vínculo</Badge>;
     if (action.includes('CREATE')) return <Badge variant="emerald">Criação</Badge>;
     if (action.includes('RECONCILE')) return <Badge variant="blue">Reconciliação</Badge>;
     return <Badge variant="slate">{action}</Badge>;

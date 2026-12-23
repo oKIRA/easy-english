@@ -1,12 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Compass,
   Calendar,
-  Languages,
-  Award,
-  Clock,
-  ShieldCheck,
-  CheckCircle2,
   Lock,
 } from 'lucide-react';
 import { collection, getDocs, query, where, doc, getDoc } from 'firebase/firestore';
@@ -14,7 +8,7 @@ import { db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
 import { TeacherProfile, User } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
-import { Card, CardHeader } from '../../shared/design-system/Card';
+import { Card } from '../../shared/design-system/Card';
 import { Badge } from '../../shared/design-system/Badge';
 import { LinkRequestList, usePendingLinkRequests } from '../../shared/components/LinkRequestList';
 import { TeacherDirectory } from './TeacherDirectory';
@@ -114,8 +108,8 @@ export const MyTeacherView: React.FC<{ onNavigate: (viewId: string) => void }> =
       )}
 
       {/* Teacher Profile Card */}
-      {teacher && <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <Card className="md:col-span-2 space-y-5">
+      {teacher && (
+        <Card className="space-y-5">
           <div className="flex flex-col sm:flex-row items-start gap-4">
             <div className="w-20 h-20 rounded-2xl bg-gradient-to-tr from-slate-900 via-blue-900 to-indigo-900 text-white flex items-center justify-center font-bold text-3xl shadow-lg shrink-0">
               {teacher?.name ? teacher.name.charAt(0) : '?'}
@@ -126,18 +120,6 @@ export const MyTeacherView: React.FC<{ onNavigate: (viewId: string) => void }> =
                 {teacher && <Badge variant="emerald" size="sm" dot>Professor vinculado</Badge>}
               </div>
               <p className="text-xs text-slate-500 font-medium">{teacher?.email || 'E-mail não informado'}</p>
-              <div className="pt-2 flex flex-wrap gap-2 text-xs text-slate-600">
-                <span className="flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5 text-blue-600" /> Fuso: {teacher?.timezone || 'Não informado'}
-                </span>
-                <span>•</span>
-                <span className="flex items-center gap-1">
-                  <Award className="w-3.5 h-3.5 text-purple-600" /> Duração da sessão:{' '}
-                  {profile?.bookingSettings?.slotDurationMinutes
-                    ? `${profile.bookingSettings.slotDurationMinutes} minutos`
-                    : 'Não informada'}
-                </span>
-              </div>
             </div>
           </div>
 
@@ -172,52 +154,7 @@ export const MyTeacherView: React.FC<{ onNavigate: (viewId: string) => void }> =
             </div>
           </div>
         </Card>
-
-        {/* Pedagogical Agreement & Booking Guidelines */}
-        <div className="space-y-4">
-          <Card>
-            <CardHeader title="Regras de Agendamento" subtitle="Parâmetros definidos pelo professor" />
-            <div className="space-y-3 text-xs text-slate-600">
-              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-between">
-                <span>Duração de cada aula:</span>
-                <span className="font-bold text-slate-900">
-                  {profile?.bookingSettings?.slotDurationMinutes
-                    ? `${profile.bookingSettings.slotDurationMinutes} minutos`
-                    : 'Não informado'}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-between">
-                <span>Antecedência mínima:</span>
-                <span className="font-bold text-slate-900">
-                  {profile?.bookingSettings?.advanceNoticeHours
-                    ? `${profile.bookingSettings.advanceNoticeHours} horas`
-                    : 'Não informado'}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-between">
-                <span>Prazo de cancelamento:</span>
-                <span className="font-bold text-slate-900">
-                  {profile?.bookingSettings?.cancellationNoticeHours
-                    ? `${profile.bookingSettings.cancellationNoticeHours} horas antes`
-                    : 'Não informado'}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-between">
-                <span>Plataforma de vídeo:</span>
-                <span className="font-bold text-blue-600">Não informado</span>
-              </div>
-            </div>
-
-            <Button
-              className="w-full mt-4"
-              size="sm"
-              onClick={() => onNavigate('booking')}
-            >
-              Consultar Horários Disponíveis
-            </Button>
-          </Card>
-        </div>
-      </div>}
+      )}
 
       {!loading && <TeacherDirectory currentTeacherId={teacher?.uid} requests={requests} />}
     </div>

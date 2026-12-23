@@ -1,21 +1,24 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
-import { onDocumentWritten } from 'firebase-functions/v2/firestore';
+import { onDocumentDeleted, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { defineSecret } from 'firebase-functions/params';
-import { deleteRecord, deleteUserData } from './src/admin.js';
+import { deleteOwnContent, deleteRecord, deleteUserData } from './src/admin.js';
 import { announce } from './src/announce.js';
 import { submitAssessment } from './src/assessments.js';
+import { removeFile, UPLOAD_WINDOW } from './src/files.js';
 import { inviteStudent as createInvite, linkEmail, listTeachers, requestTeacher as createRequest, respondLink } from './src/links.js';
 import * as google from './src/google.js';
-import { AgendaError, bookLesson, cancelLesson, listOpenSlots, rescheduleLesson } from './src/scheduling.js';
+import { AgendaError, bookLesson, cancelLesson, listOpenSlots, reopenLesson, rescheduleLesson } from './src/scheduling.js';
 import { applyZoomRoom, changeKind, pendingKind, syncBooking } from './src/sync.js';
 
 const DATABASE = 'ai-studio-fluentlyplatafor-d7e5d02c-1db0-45e7-a1ca-653dfda9c1be';
 // Precisa ser o mesmo oAuthClientId de src/infrastructure/firebase/firebaseConfig.ts.
 const CLIENT_ID = '897734142273-peq7mgkvumf510541nrqb3gkahuvd783.apps.googleusercontent.com';
+const BUCKET = 'project-0b7fa24f-789e-42eb-980.firebasestorage.app';
 const OWNER_EMAIL = 'luan.c.oliveira11@gmail.com';
 const clientSecret = defineSecret('GOOGLE_OAUTH_CLIENT_SECRET');
 
@@ -184,6 +187,26 @@ export const cancelBooking = callable({}, (uid, { bookingId }) =>
 export const rescheduleBooking = callable({}, (uid, { bookingId, startAt }) =>
   rescheduleLesson(db, { uid, bookingId: requireText(bookingId, 'bookingId'), startAt: requireText(startAt, 'startAt') }));
 
+export const reopenBooking = callable({ ...withGoogle, timeoutSeconds: 120 }, async (uid, { bookingId }) => {
+  const { teacherId } = await reopenLesson(db, { uid, bookingId: requireText(bookingId, 'bookingId') });
+  try {
+    // Enquanto estava como feita, a aula não recebeu as trocas de sala.
+    const zoom = (await db.doc(`integrationConnections/${teacherId}-zoom`).get()).data();
+    await applyZoomRoom(db, zoom, googleClient, `${bookingId}-${Date.now()}`);
+  } catch (error) {
+    console.error('Zoom room after reopen failed', bookingId, error);
+  }
+  return { status: 'confirmed' };
+});
+
+/** As regras do Storage não enxergam o papel no banco: quem ensina recebe uma autorização temporária no login. */
+export const authorizeUpload = callable({}, async (uid) => {
+  await requireTeacher(uid);
+  const { customClaims } = await getAuth().getUser(uid);
+  await getAuth().setCustomUserClaims(uid, { ...customClaims, uploadUntil: Date.now() + UPLOAD_WINDOW });
+  return {};
+});
+
 export const submitQuiz = callable({}, (uid, { assessmentId, answers }) =>
   submitAssessment(db, { studentId: uid, assessmentId: requireText(assessmentId, 'assessmentId'), answers }));
 
@@ -240,6 +263,11 @@ export const adminDeleteRecord = callable({ ...withGoogle, timeoutSeconds: 120 }
   return deleteRecord(db, { actorId: uid, collection, id: requireText(id, 'recordId') }, deletion);
 });
 
+export const deleteContent = callable({ timeoutSeconds: 120 }, async (uid, { collection, id }) => {
+  await requireTeacher(uid);
+  return deleteOwnContent(db, { uid, collection, id: requireText(id, 'contentId') });
+});
+
 const announceWrite = (collection, event) => announce(db, {
   collection, before: event.data?.before.data(), after: event.data?.after.data(), eventId: event.id, appUrl: APP_URL,
 }, googleClient);
@@ -255,11 +283,20 @@ export const announceAsset = announcer('learningAssets');
 export const announceAssessment = announcer('assessments');
 export const announceMaterial = announcer('studentMaterials');
 export const announceFeedback = announcer('studentFeedback');
+export const announceQuestion = announcer('studentQuestions');
 export const announceResult = announcer('assessmentResults');
 export const announceSlots = announcer('availabilitySlots');
 export const announceDashboard = announcer('studentDashboards');
 export const announceProgress = announcer('studentProgress');
 export const announceLink = announcer('teacherStudentRelationships');
+
+// Vale para qualquer exclusão: pela tela do professor, pelo administrador ou junto com a conta.
+const fileCleaner = (collection) => onDocumentDeleted(
+  { document: `${collection}/{id}`, database: DATABASE },
+  (event) => removeFile(getStorage().bucket(BUCKET), collection, event.params.id, event.data?.data()),
+);
+export const onMediaDeleted = fileCleaner('mediaAssets');
+export const onCourseDeleted = fileCleaner('courses');
 
 export const onZoomRoomSaved = onDocumentWritten(
   { document: 'integrationConnections/{id}', database: DATABASE, timeoutSeconds: 300, ...withGoogle },

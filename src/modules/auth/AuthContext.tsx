@@ -5,6 +5,7 @@ import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -15,6 +16,7 @@ import { auth, db } from '../../infrastructure/firebase/firebase';
 import { roleOptionOf } from '../../shared/roles';
 import { User, UserRole } from '../../shared/types';
 
+export const UNVERIFIED_MESSAGE = 'Confirme seu e-mail pelo link enviado antes de entrar.';
 const BOOTSTRAP_ADMIN_EMAIL = 'luan.c.oliveira11@gmail.com';
 
 interface UserInvitation {
@@ -35,6 +37,9 @@ interface AuthContextType {
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   createAccountWithEmail: (name: string, email: string, password: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
+  /** Precisa da senha porque o Firebase só reenvia para quem está logado. Devolve false se já estava confirmado. */
+  resendVerification: (email: string, password: string) => Promise<boolean>;
   signOut: () => Promise<void>;
 }
 
@@ -62,6 +67,10 @@ function getSignInErrorMessage(error: unknown): string {
         return 'A senha precisa ter pelo menos 6 caracteres.';
       case 'auth/invalid-credential':
         return 'E-mail ou senha incorretos.';
+      case 'auth/invalid-email':
+        return 'Este e-mail não parece válido. Confira o endereço.';
+      case 'auth/too-many-requests':
+        return 'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.';
       default:
         return error instanceof Error ? error.message : 'Não foi possível concluir a autenticação.';
     }
@@ -95,17 +104,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
+    // E-mails de confirmação e de nova senha saem em português.
+    auth.languageCode = 'pt-BR';
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      setFirebaseUser(fbUser);
       if (fbUser) {
         const isPasswordAccount = fbUser.providerData.some((provider) => provider.providerId === 'password');
+        // Cadastro ainda não confirmado: continua na tela de login, sem apagar o que foi digitado.
         if (isPasswordAccount && !fbUser.emailVerified) {
+          setFirebaseUser(null);
           setCurrentUser(null);
-          setAuthError('Confirme seu e-mail antes de entrar na plataforma.');
           setIsLoading(false);
           return;
         }
 
+        setIsLoading(true);
+        setFirebaseUser(fbUser);
         setAuthError(null);
         try {
           const email = fbUser.email?.trim().toLowerCase();
@@ -164,12 +177,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 specialties: invitation?.specialties || [],
                 languages: [],
                 timezone: 'America/Sao_Paulo',
-                bookingSettings: {
-                  slotDurationMinutes: 45,
-                  advanceNoticeHours: 12,
-                  cancellationNoticeHours: 24,
-                  maxAdvanceDays: 30,
-                },
                 isAcceptingStudents: true,
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
@@ -186,6 +193,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setAuthError(getProfileErrorMessage(err));
         }
       } else {
+        setFirebaseUser(null);
         setCurrentUser(null);
       }
       setIsLoading(false);
@@ -197,30 +205,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signInWithGoogle = async () => {
     try {
       setAuthError(null);
-      setIsLoading(true);
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, provider);
     } catch (err) {
       console.error('Google Sign In failed:', err);
-      setIsLoading(false);
       const message = getSignInErrorMessage(err);
       setAuthError(message);
       throw new Error(message);
     }
   };
 
+  /** Sai antes de entrar: repetir o login da mesma conta não avisa o app que o e-mail já foi confirmado. */
+  const openSession = async (email: string, password: string) => {
+    if (auth.currentUser) await firebaseSignOut(auth);
+    return (await signInWithEmailAndPassword(auth, email.trim(), password)).user;
+  };
+
   const signInWithEmail = async (email: string, password: string) => {
     try {
       setAuthError(null);
-      setIsLoading(true);
-      const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-      if (!credential.user.emailVerified) {
+      const user = await openSession(email, password);
+      if (!user.emailVerified) {
         await firebaseSignOut(auth);
-        throw new Error('Confirme seu e-mail pelo link enviado antes de entrar.');
+        throw new Error(UNVERIFIED_MESSAGE);
       }
     } catch (err) {
-      setIsLoading(false);
       const message = getSignInErrorMessage(err);
       setAuthError(message);
       throw new Error(message);
@@ -230,19 +240,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const createAccountWithEmail = async (name: string, email: string, password: string) => {
     try {
       setAuthError(null);
-      setIsLoading(true);
       const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
       await updateProfile(credential.user, { displayName: name.trim() });
       await sendEmailVerification(credential.user, { url: window.location.origin });
       await firebaseSignOut(auth);
-      setFirebaseUser(null);
-      setCurrentUser(null);
     } catch (err) {
       if (auth.currentUser) await firebaseSignOut(auth);
-      setIsLoading(false);
       const message = getSignInErrorMessage(err);
       setAuthError(message);
       throw new Error(message);
+    }
+  };
+
+  const resetPassword = async (email: string) => {
+    try {
+      await sendPasswordResetEmail(auth, email.trim(), { url: window.location.origin });
+    } catch (err) {
+      // Não revela se o e-mail tem conta.
+      if ((err as { code?: string }).code === 'auth/user-not-found') return;
+      throw new Error(getSignInErrorMessage(err));
+    }
+  };
+
+  const resendVerification = async (email: string, password: string) => {
+    try {
+      const user = await openSession(email, password);
+      if (user.emailVerified) return false;
+      await sendEmailVerification(user, { url: window.location.origin });
+      return true;
+    } catch (err) {
+      throw new Error(getSignInErrorMessage(err));
+    } finally {
+      if (auth.currentUser && !auth.currentUser.emailVerified) await firebaseSignOut(auth);
     }
   };
 
@@ -268,6 +297,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signInWithGoogle,
         signInWithEmail,
         createAccountWithEmail,
+        resetPassword,
+        resendVerification,
         signOut,
       }}
     >

@@ -297,12 +297,14 @@ export const StudentCoursesView: React.FC = () => {
       >
         {activeLesson && (
           <div className="space-y-4 text-xs">
-            {activeLesson.contentType === 'video' && (
+            {activeLesson.contentType === 'video' && !activeLesson.videoUrl && (
+              <p className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-slate-500">
+                O vídeo desta aula ainda não foi cadastrado. Avise seu professor.
+              </p>
+            )}
+            {activeLesson.contentType === 'video' && activeLesson.videoUrl && (
               <VideoPlayer
-                src={
-                  activeLesson.videoUrl ||
-                  'https://vjs.zencdn.net/v/oceans.mp4'
-                }
+                src={activeLesson.videoUrl}
                 title={activeLesson.title}
                 onEnded={() => handleLessonEnded(activeLesson.id)}
               />

@@ -50,6 +50,16 @@ test('envio individual chega só ao aluno; resposta ao professor; nota ao aluno'
   assert.deepEqual(to(), ['a@e.com']);
 });
 
+test('pergunta avisa o professor; resposta avisa o aluno', async () => {
+  const question = { teacherId: 't', studentId: 'a', title: 'Verbos', question: 'segredo', status: 'open' };
+  await fire('studentQuestions', undefined, question);
+  assert.deepEqual(to(), ['t@e.com']);
+  assert.ok(sent[0].text.includes('Ana') && !sent[0].text.includes('segredo'));
+  sent = [];
+  await fire('studentQuestions', question, { ...question, status: 'answered', answer: 'ok' });
+  assert.deepEqual(to(), ['a@e.com']);
+});
+
 test('dashboard avisa o aluno e as marcações avisam o professor', async () => {
   await fire('studentDashboards', undefined, { teacherId: 't', studentId: 'a' });
   assert.deepEqual(to(), ['a@e.com']);

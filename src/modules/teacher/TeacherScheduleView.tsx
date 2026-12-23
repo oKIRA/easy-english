@@ -9,15 +9,17 @@ import {
   CalendarCheck,
   Trash2,
   Lock,
+  Undo2,
   Unlock,
 } from 'lucide-react';
 import { collection, doc, deleteDoc, updateDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
 import { AvailabilitySlot, Booking } from '../../shared/types';
-import { cancelBooking, errorText, rescheduleBooking } from '../../services/schedulingService';
+import { cancelBooking, errorText, reopenBooking, rescheduleBooking } from '../../services/schedulingService';
 import { Button } from '../../shared/design-system/Button';
 import { Card } from '../../shared/design-system/Card';
+import { ActionMenu, MenuAction } from '../../shared/design-system/ActionMenu';
 import { Badge } from '../../shared/design-system/Badge';
 import { Modal } from '../../shared/design-system/Modal';
 import { Input } from '../../shared/design-system/Input';
@@ -121,12 +123,22 @@ export const TeacherScheduleView: React.FC = () => {
     }
   };
 
-  const handleCompleteBooking = async (bookingId: string) => {
+  const handleCompleteBooking = async (booking: Booking) => {
     try {
-      await updateDoc(doc(db, 'bookings', bookingId), { status: 'completed', updatedAt: serverTimestamp() });
-      success('Aula marcada como concluída!');
+      await updateDoc(doc(db, 'bookings', booking.id), { status: 'completed', updatedAt: serverTimestamp() });
+      success('Aula marcada como feita', new Date(booking.endAt).getTime() > Date.now()
+        ? 'Foi sem querer? Desfaça nos três pontinhos da aula.' : undefined);
     } catch {
       error('Erro ao atualizar aula');
+    }
+  };
+
+  const handleReopenBooking = async (bookingId: string) => {
+    try {
+      await reopenBooking({ bookingId });
+      success('Aula de volta à agenda');
+    } catch (reopenError) {
+      error('Não foi possível desfazer', errorText(reopenError));
     }
   };
 
@@ -166,6 +178,23 @@ export const TeacherScheduleView: React.FC = () => {
     else error('Esta aula ainda não tem uma sala de vídeo.', 'Conecte sua conta Google ou configure o Zoom.');
   };
 
+  /** Menu de três pontinhos: o que dá para fazer com a aula depende do status dela. */
+  const lessonActions = (booking: Booking): MenuAction[] => {
+    const cancel = { label: 'Cancelar aula', icon: XCircle, onClick: () => void handleCancelBooking(booking), danger: true };
+    if (booking.status === 'completed') {
+      const isOver = new Date(booking.endAt).getTime() <= Date.now();
+      return isOver ? [cancel]
+        : [{ label: 'Desfazer: voltar para agendada', icon: Undo2, onClick: () => void handleReopenBooking(booking.id) }, cancel];
+    }
+    if (booking.status !== 'confirmed' && booking.status !== 'pending') return [];
+    return [
+      { label: 'Iniciar aula', icon: Video, onClick: () => openRoom(booking) },
+      { label: 'Marcar como feita', icon: CheckCircle2, onClick: () => void handleCompleteBooking(booking) },
+      { label: 'Remarcar aula', icon: CalendarIcon, onClick: () => openReschedule(booking) },
+      cancel,
+    ];
+  };
+
   return (
     <div className="space-y-6 text-left">
       {/* Header */}
@@ -185,12 +214,15 @@ export const TeacherScheduleView: React.FC = () => {
         </Button>
       </div>
 
-      <TeacherWeekCalendar agenda={agenda} renderBookingActions={(booking) => (
-        (booking.status === 'confirmed' || booking.status === 'pending') && (
+      <TeacherWeekCalendar agenda={agenda} renderBookingActions={(booking) => (<>
+        <ActionMenu label="Opções da aula" actions={lessonActions(booking)} className="absolute right-0.5 top-0.5" />
+        {/* Em aulas com menos de 1 hora os ícones não cabem; o menu tem as mesmas ações. */}
+        {(booking.status === 'confirmed' || booking.status === 'pending')
+          && new Date(booking.endAt).getTime() - new Date(booking.startAt).getTime() >= 3600000 && (
           <div className="mt-1 flex gap-1">
             {([
               ['Iniciar aula', Video, () => openRoom(booking)],
-              ['Marcar aula como realizada', CheckCircle2, () => void handleCompleteBooking(booking.id)],
+              ['Marcar como feita', CheckCircle2, () => void handleCompleteBooking(booking)],
               ['Remarcar aula', CalendarIcon, () => openReschedule(booking)],
               ['Cancelar aula', XCircle, () => void handleCancelBooking(booking)],
             ] as const).map(([label, Icon, onClick]) => (
@@ -200,8 +232,8 @@ export const TeacherScheduleView: React.FC = () => {
               </button>
             ))}
           </div>
-        )
-      )} />
+        )}
+      </>)} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Confirmed Bookings */}
@@ -250,7 +282,7 @@ export const TeacherScheduleView: React.FC = () => {
                         <Button size="sm" variant="ghost" onClick={() => openRoom(b)} className="text-[11px]">
                           Iniciar aula
                         </Button>
-                        <Button size="sm" variant="ghost" onClick={() => void handleCompleteBooking(b.id)} className="text-[11px]">
+                        <Button size="sm" variant="ghost" onClick={() => void handleCompleteBooking(b)} className="text-[11px]">
                           Concluída
                         </Button>
                         <Button size="sm" variant="ghost" onClick={() => openReschedule(b)} className="text-[11px]">
@@ -260,6 +292,7 @@ export const TeacherScheduleView: React.FC = () => {
                           Cancelar
                         </Button>
                       </div>}
+                      {b.status === 'completed' && <ActionMenu label="Opções da aula" actions={lessonActions(b)} />}
                     </div>
                   </div>
 

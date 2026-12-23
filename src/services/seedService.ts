@@ -108,12 +108,6 @@ export async function seedInitialDatabase(onProgress?: (step: string) => void): 
     specialties: ['Business English', 'Cambridge Exams (FCE/CAE)', 'Pronunciation & Accent Reduction'],
     languages: ['Inglês (Nativo)', 'Português (Fluente)', 'Espanhol (Básico)'],
     timezone: 'America/Sao_Paulo',
-    bookingSettings: {
-      slotDurationMinutes: 45,
-      advanceNoticeHours: 12,
-      cancellationNoticeHours: 24,
-      maxAdvanceDays: 30,
-    },
     isAcceptingStudents: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),

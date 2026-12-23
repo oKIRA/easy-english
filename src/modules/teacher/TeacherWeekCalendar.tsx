@@ -190,7 +190,7 @@ export const TeacherWeekCalendar: React.FC<TeacherWeekCalendarProps> = ({
                   return style && (
                     <article key={booking.id} style={style}
                       className={`absolute left-1 right-1 z-10 overflow-hidden rounded-md border-l-4 p-1 text-[10px] shadow-sm ${bookingColor(booking)}`}>
-                      <p className="truncate font-bold">{agenda.studentNames[booking.studentId] || 'Aluno'}</p>
+                      <p className={`truncate font-bold ${renderBookingActions ? 'pr-4' : ''}`}>{agenda.studentNames[booking.studentId] || 'Aluno'}</p>
                       <p className="truncate">{time(new Date(booking.startAt))} · {bookingStatusLabel(booking)}</p>
                       {renderBookingActions?.(booking)}
                     </article>

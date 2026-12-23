@@ -26,6 +26,10 @@ export function describeEvent(collection, before, after) {
       return created ? { to: 'student', subject: 'Novo material para você', text: (n) => `${n.teacher} enviou o material ${title} para você.` } : null;
     case 'studentFeedback':
       return created ? { to: 'student', subject: 'Nova devolutiva do seu professor', text: (n) => `${n.teacher} escreveu uma devolutiva para você.` } : null;
+    case 'studentQuestions':
+      if (created) return { to: 'teacher', subject: 'Nova pergunta de aluno', text: (n) => `${n.student} fez uma pergunta sobre ${title || 'as aulas'}. Responda no menu Perguntas dos alunos.` };
+      return before && after?.status === 'answered' && before.status !== 'answered'
+        ? { to: 'student', subject: 'Seu professor respondeu', text: (n) => `${n.teacher} respondeu sua pergunta. Veja no menu Materiais e perguntas.` } : null;
     case 'studentDashboards':
       return after ? { to: 'student', oncePerWindow: true, subject: 'Seu dashboard foi atualizado', text: (n) => `${n.teacher} atualizou seu dashboard de estudos.` } : null;
     case 'studentProgress':

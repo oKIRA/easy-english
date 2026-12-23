@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Clock, Link } from 'lucide-react';
+import { Calendar, Link } from 'lucide-react';
 import {
   GoogleAuthProvider,
   linkWithPopup,
@@ -19,7 +19,7 @@ import {
 import { auth, db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
 import { Booking } from '../../shared/types';
-import { Card, CardHeader } from '../../shared/design-system/Card';
+import { Card } from '../../shared/design-system/Card';
 import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
 import { useToast } from '../../shared/design-system/Toast';
@@ -32,7 +32,6 @@ export const StudentIntegrationsView: React.FC = () => {
   const [calendarConnected, setCalendarConnected] = useState(false);
   const [calendarEmail, setCalendarEmail] = useState('');
   const [lastCalendarSync, setLastCalendarSync] = useState('');
-  const [selectedTimezone, setSelectedTimezone] = useState(currentUser?.timezone || '');
   const [isSyncingCalendar, setIsSyncingCalendar] = useState(false);
   const { success, error } = useToast();
 
@@ -59,10 +58,9 @@ export const StudentIntegrationsView: React.FC = () => {
       }
     }
 
-    setSelectedTimezone(currentUser?.timezone || '');
     void loadIntegrationConfig();
     return () => { active = false; };
-  }, [currentUser?.timezone, error, studentId]);
+  }, [error, studentId]);
 
   const authorizeGoogleCalendar = async (): Promise<string> => {
     const firebaseUser = auth.currentUser;
@@ -207,26 +205,10 @@ export const StudentIntegrationsView: React.FC = () => {
     }
   };
 
-  const handleTimezoneChange = async (timezone: string) => {
-    if (!currentUser) return;
-    const previousTimezone = selectedTimezone;
-    setSelectedTimezone(timezone);
-    try {
-      await updateDoc(doc(db, 'users', currentUser.uid), {
-        timezone,
-        updatedAt: new Date().toISOString(),
-      });
-      success('Fuso horário atualizado');
-    } catch (saveError) {
-      setSelectedTimezone(previousTimezone);
-      error('Não foi possível salvar o fuso horário', String(saveError));
-    }
-  };
-
   return (
     <div className="space-y-6 text-left">
       <div>
-        <h1 className="text-xl font-bold tracking-tight text-slate-900">Preferências e Google Agenda</h1>
+        <h1 className="text-xl font-bold tracking-tight text-slate-900">Google Agenda</h1>
         <p className="mt-1 text-xs text-slate-500">
           Autorize o Google Calendar para adicionar ou atualizar suas aulas confirmadas. A sincronização é manual.
         </p>
@@ -271,35 +253,6 @@ export const StudentIntegrationsView: React.FC = () => {
           </Button>
         </Card>
 
-        <Card>
-          <CardHeader
-            title="Fuso horário preferencial"
-            subtitle="Define como os horários das aulas são apresentados"
-            icon={<Clock className="h-5 w-5 text-blue-600" />}
-          />
-          <div className="space-y-4 text-xs">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Fuso horário atual
-              </label>
-              <select
-                value={selectedTimezone}
-                onChange={(event) => void handleTimezoneChange(event.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs font-mono"
-              >
-                <option value="">Selecione um fuso horário</option>
-                <option value="America/Sao_Paulo">America/Sao_Paulo (Horário de Brasília, UTC-3)</option>
-                <option value="America/Manaus">America/Manaus (UTC-4)</option>
-                <option value="America/Noronha">America/Noronha (UTC-2)</option>
-                <option value="Europe/London">Europe/London (GMT/BST)</option>
-                <option value="America/New_York">America/New_York (EST/EDT)</option>
-              </select>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 leading-relaxed text-slate-600">
-              As reservas são armazenadas em UTC e exibidas no fuso horário configurado acima.
-            </div>
-          </div>
-        </Card>
       </div>
     </div>
   );

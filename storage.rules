@@ -2,30 +2,27 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    
     function isSignedIn() {
       return request.auth != null;
     }
-    
-    // Only authenticated users can access uploaded learning assets and videos
-    match /media/{teacherId}/{allPaths=**} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn() && (
-        request.auth.uid == teacherId ||
-        request.auth.token.email == "luan.c.oliveira11@gmail.com"
-      ) && (request.resource == null || request.resource.size < 500 * 1024 * 1024); // 500MB max per video
+
+    // authorizeUpload confere o papel no banco e libera o envio por algumas horas.
+    function teacherUploading(teacherId) {
+      return isSignedIn()
+        && request.auth.uid == teacherId
+        && request.auth.token.uploadUntil > request.time.toMillis();
     }
 
-    match /assets/{allPaths=**} {
+    // Vídeos: sem limite de tamanho, só para professores.
+    match /media/{teacherId}/{allPaths=**} {
       allow read: if isSignedIn();
-      allow write: if isSignedIn() && request.auth.token.email == "luan.c.oliveira11@gmail.com"
-        && (request.resource == null || request.resource.size < 100 * 1024 * 1024); // 100MB for docs/PDFs
+      allow write: if teacherUploading(teacherId)
+        && (request.resource == null || request.resource.contentType.matches('video/.*'));
     }
 
     match /course-covers/{teacherId}/{allPaths=**} {
       allow read: if isSignedIn();
-      allow write: if isSignedIn()
-        && request.auth.uid == teacherId
+      allow write: if teacherUploading(teacherId)
         && (request.resource == null
           || (request.resource.size <= 5 * 1024 * 1024
             && request.resource.contentType.matches('image/(png|jpeg|webp|gif)')));

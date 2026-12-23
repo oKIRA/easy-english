@@ -229,14 +229,21 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Marcações de "já fiz": a única coisa que o aluno grava diretamente.
+    function validAppearance(appearance) {
+      return appearance.keys().hasOnly(["color", "emoji"])
+        && appearance.get("color", "") is string && appearance.get("color", "").size() <= 20
+        && appearance.get("emoji", "") is string && appearance.get("emoji", "").size() <= 20;
+    }
+
+    // Marcações de "já fiz" e a aparência (cor e emoji) do dashboard: o que o aluno grava diretamente.
     match /studentProgress/{studentId} {
       allow read: if isSelf(studentId) || teachesStudent(studentId);
       allow create, update: if isSelf(studentId) && activeAccount()
-        && request.resource.data.keys().hasOnly(["studentId", "done", "updatedAt"])
+        && request.resource.data.keys().hasOnly(["studentId", "done", "appearance", "updatedAt"])
         && request.resource.data.studentId == studentId
-        && request.resource.data.done is map
-        && request.resource.data.done.size() <= 5000;
+        && request.resource.data.get("done", {}) is map
+        && request.resource.data.get("done", {}).size() <= 5000
+        && validAppearance(request.resource.data.get("appearance", {}));
       allow delete: if isAdmin();
     }
 
@@ -268,6 +275,38 @@ service cloud.firestore {
       allow update: if managesTeacher(resource.data.teacherId)
         && request.resource.data.teacherId == resource.data.teacherId;
       allow delete: if managesTeacher(resource.data.teacherId);
+    }
+
+    // Gabarito separado da avaliação: o aluno nunca lê; a correção é feita no servidor.
+    match /assessmentKeys/{assessmentId} {
+      allow read: if isAdmin() || (isTeacher() && resource.data.teacherId == request.auth.uid);
+      allow create, update: if isTeacher()
+        && request.resource.data.teacherId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/assessments/$(assessmentId)).data.teacherId == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    // O aluno pergunta ao próprio professor; só ele responde.
+    match /studentQuestions/{questionId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.studentId == request.auth.uid)
+        || (isTeacher() && resource.data.teacherId == request.auth.uid);
+      allow create: if isSelf(request.resource.data.studentId)
+        && assignedToTeacher(request.resource.data.teacherId)
+        && request.resource.data.keys().hasOnly(["studentId", "studentName", "teacherId", "title", "question", "answer", "status", "createdAt"])
+        && request.resource.data.status == "open"
+        && request.resource.data.answer == ""
+        && request.resource.data.createdAt is string
+        && request.resource.data.studentName is string && request.resource.data.studentName.size() <= 200
+        && request.resource.data.title is string && request.resource.data.title.size() <= 300
+        && request.resource.data.question is string
+        && request.resource.data.question.size() > 0 && request.resource.data.question.size() <= 2000;
+      allow update: if isTeacher() && resource.data.teacherId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["answer", "status", "answeredAt"])
+        && request.resource.data.status == "answered"
+        && request.resource.data.answer is string
+        && request.resource.data.answer.size() > 0 && request.resource.data.answer.size() <= 5000;
+      allow delete: if isAdmin();
     }
 
     match /assessmentResults/{resultId} {
@@ -324,7 +363,9 @@ service cloud.firestore {
     match /mediaAssets/{mediaId} {
       allow read: if isAdmin() || managesTeacher(resource.data.teacherId);
       allow create: if isTeacher() && request.resource.data.teacherId == request.auth.uid;
-      allow update, delete: if managesTeacher(resource.data.teacherId);
+      allow update: if managesTeacher(resource.data.teacherId)
+        && request.resource.data.teacherId == resource.data.teacherId;
+      allow delete: if managesTeacher(resource.data.teacherId);
     }
 
     match /storageQuotas/{quotaId} {
@@ -350,14 +391,9 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Avisos antigos: o app não grava nem mostra mais esta coleção.
     match /notifications/{notificationId} {
-      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isAdmin()
-        || (isTeacher() && request.resource.data.userId is string);
-      allow update: if isAdmin()
-        || (isSelf(resource.data.userId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["readAt"]));
-      allow delete: if isAdmin();
+      allow read, delete: if isAdmin();
     }
 
     match /auditLogs/{logId} {

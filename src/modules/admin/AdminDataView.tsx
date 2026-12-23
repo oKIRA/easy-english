@@ -18,6 +18,7 @@ const COLLECTIONS: Record<string, string> = {
   learningAssets: 'Materiais de cursos',
   studentMaterials: 'Materiais enviados a alunos',
   studentFeedback: 'Devolutivas a alunos',
+  studentQuestions: 'Perguntas de alunos',
   studentDashboards: 'Dashboards de alunos',
   studentProgress: 'Marcações de aulas feitas',
   assessments: 'Atividades (com respostas)',
@@ -50,7 +51,7 @@ function describe(id: string, data: Record<string, unknown>, names: Map<string, 
   ].filter(Boolean).join(' · ');
   return {
     id,
-    title: text(data.title) || text(data.name) || when || text(data.content).slice(0, 80)
+    title: text(data.title) || text(data.name) || when || text(data.content).slice(0, 80) || text(data.question).slice(0, 80)
       || text(data.studentEmail) || text(data.action) || text(data.provider) || names.get(id) || id,
     detail: [people, text(data.status), id].filter(Boolean).join(' · '),
   };

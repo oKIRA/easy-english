@@ -2,7 +2,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { deleteRecord, deleteUserData } from '../src/admin.js';
+import { deleteOwnContent, deleteRecord, deleteUserData } from '../src/admin.js';
 import { submitAssessment } from '../src/assessments.js';
 
 const db = getFirestore(initializeApp({ projectId: 'demo-admin' }));
@@ -30,14 +30,16 @@ beforeEach(async () => {
     'availabilitySlots/s': { teacherId: 't', status: 'booked', bookingId: 'b' },
     'bookings/b': { teacherId: 't', studentId: 'a', slotId: 's', status: 'confirmed', startAt: soon },
     'studentFeedback/f': { teacherId: 't', studentId: 'a' }, 'auditLogs/g': {},
-    'assessments/q': { teacherId: 't', status: 'published', maxScore: 10, questions: [{ id: '1', type: 'multiple_choice', correctAnswer: 'x', points: 10 }] },
+    'assessments/q': { teacherId: 't', status: 'published', maxScore: 10, questions: [{ id: '1', type: 'multiple_choice', points: 10 }] },
+    'assessmentKeys/q': { teacherId: 't', assessmentId: 'q', answers: { 1: 'x' } },
+    'studentQuestions/p': { teacherId: 't', studentId: 'a' },
   };
   await Promise.all(Object.entries(seed).map(([path, data]) => db.doc(path).set(data)));
 });
 
 test('excluir professor apaga tudo dele, solta os alunos e preserva os demais', async () => {
   await deleteUserData(db, { actorId: 'adm', userId: 't', ownerEmail }, deps());
-  for (const path of ['users/t', 'teacherProfiles/t', 'courses/c', 'modules/m', 'lessons/l', 'bookings/b', 'availabilitySlots/s', 'assessments/q', 'studentFeedback/f']) {
+  for (const path of ['users/t', 'teacherProfiles/t', 'courses/c', 'modules/m', 'lessons/l', 'bookings/b', 'availabilitySlots/s', 'assessments/q', 'assessmentKeys/q', 'studentFeedback/f', 'studentQuestions/p']) {
     assert.equal(await exists(path), false, path);
   }
   assert.equal((await read('users/a')).activeTeacherId, undefined);
@@ -75,6 +77,20 @@ test('exclusão avulsa em cascata e com validação', async () => {
   assert.equal((await read('users/a')).activeTeacherId, undefined);
   await remove('auditLogs', 'g');
   assert.equal(await exists('auditLogs/g'), false);
+});
+
+test('professor apaga só o próprio conteúdo, com os dependentes', async () => {
+  const remove = (uid, collection, id) => deleteOwnContent(db, { uid, collection, id });
+  await assert.rejects(remove('t2', 'courses', 'c'), { code: 'permission-denied' });
+  await assert.rejects(remove('t2', 'modules', 'm'), { code: 'permission-denied' });
+  await assert.rejects(remove('t', 'modules', 'nada'), { code: 'permission-denied' });
+  await assert.rejects(remove('t', 'bookings', 'b'), { code: 'invalid-argument' });
+  assert.equal((await remove('t', 'modules', 'm')).deleted, 2);
+  assert.ok(await exists('courses/c'));
+  await remove('t', 'courses', 'c');
+  await submitAssessment(db, { studentId: 'a', assessmentId: 'q', answers: { 1: 'x' } });
+  assert.equal((await remove('t', 'assessments', 'q')).deleted, 3);
+  assert.equal(await exists('assessmentKeys/q'), false);
 });
 
 test('prova: nota calculada no servidor e só para aluno do professor', async () => {

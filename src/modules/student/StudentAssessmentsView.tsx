@@ -2,10 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Award,
   CheckCircle2,
-  Clock,
   HelpCircle,
-  FileText,
-  AlertCircle,
   CheckCircle,
 } from 'lucide-react';
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
@@ -14,7 +11,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Assessment, AssessmentResult } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
-import { Card, CardHeader } from '../../shared/design-system/Card';
+import { Card } from '../../shared/design-system/Card';
 import { Modal } from '../../shared/design-system/Modal';
 import { useToast } from '../../shared/design-system/Toast';
 import { errorText, submitQuiz } from '../../services/schedulingService';
@@ -28,7 +25,7 @@ export const StudentAssessmentsView: React.FC = () => {
   const [activeQuiz, setActiveQuiz] = useState<Assessment | null>(null);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [completedResult, setCompletedResult] = useState<{ score: number; maxScore: number } | null>(null);
+  const [completedResult, setCompletedResult] = useState<AssessmentResult | null>(null);
   const [loading, setLoading] = useState(true);
 
   const { success, error } = useToast();
@@ -77,7 +74,7 @@ export const StudentAssessmentsView: React.FC = () => {
   const handleSubmitQuiz = async () => {
     if (!activeQuiz) return;
     const questions = activeQuiz.questions || [];
-    if (!questions.length || questions.some((question) => !selectedAnswers[question.id])) {
+    if (!questions.length || questions.some((question) => !selectedAnswers[question.id]?.trim())) {
       error('Responda todas as perguntas antes de enviar o quiz.');
       return;
     }
@@ -85,10 +82,9 @@ export const StudentAssessmentsView: React.FC = () => {
     try {
       setIsSubmitting(true);
       const result = await submitQuiz({ assessmentId: activeQuiz.id, answers: selectedAnswers });
-      const maxScore = result.maxScore ?? activeQuiz.maxScore;
       setResults((prev) => [result, ...prev.filter((r) => r.assessmentId !== activeQuiz.id)]);
-      setCompletedResult({ score: result.score, maxScore });
-      success('Avaliação concluída e registrada!', `Sua nota foi ${result.score} / ${maxScore}.`);
+      setCompletedResult(result);
+      success('Respostas enviadas', result.status === 'graded' ? `Sua nota foi ${result.score} / ${result.maxScore}.` : 'Seu professor vai corrigir.');
     } catch (err) {
       error('Falha ao enviar respostas', errorText(err));
     } finally {
@@ -100,9 +96,9 @@ export const StudentAssessmentsView: React.FC = () => {
     <div className="space-y-6 text-left">
       {/* Header */}
       <div>
-        <h1 className="text-xl font-bold text-slate-900 tracking-tight">Minhas Avaliações, Notas & Devolutivas</h1>
+        <h1 className="text-xl font-bold text-slate-900 tracking-tight">Atividades e notas</h1>
         <p className="text-xs text-slate-500 mt-1">
-          Realize testes práticos de proficiência em inglês e consulte os feedbacks atribuídos pelo seu professor mentor.
+          Responda às atividades do seu professor e veja suas notas e comentários.
         </p>
       </div>
 
@@ -110,10 +106,15 @@ export const StudentAssessmentsView: React.FC = () => {
         {/* Available Tests to Take */}
         <div className="space-y-4">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
-            <HelpCircle className="w-4 h-4 text-blue-600" /> Testes Disponíveis para Responder
+            <HelpCircle className="w-4 h-4 text-blue-600" /> Para responder
           </h2>
 
           <div className="space-y-3">
+            {!assessments.length && (
+              <Card className="py-12 text-center text-xs text-slate-500">
+                {loading ? 'Carregando atividades...' : 'Seu professor ainda não publicou atividades.'}
+              </Card>
+            )}
             {assessments.map((a) => {
               const alreadyTaken = results.find((r) => r.assessmentId === a.id);
               return (
@@ -121,12 +122,9 @@ export const StudentAssessmentsView: React.FC = () => {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2 mb-1.5">
-                        <Badge variant="blue" size="sm" className="uppercase">
-                          {a.assessmentType}
-                        </Badge>
                         {alreadyTaken && (
-                          <Badge variant="emerald" size="sm">
-                            Realizado (Nota: {alreadyTaken.score})
+                          <Badge variant={alreadyTaken.status === 'graded' ? 'emerald' : 'amber'} size="sm">
+                            {alreadyTaken.status === 'graded' ? `Nota: ${alreadyTaken.score}` : 'Aguardando correção'}
                           </Badge>
                         )}
                       </div>
@@ -153,7 +151,7 @@ export const StudentAssessmentsView: React.FC = () => {
         {/* History of Grades & Feedback */}
         <div className="space-y-4">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
-            <Award className="w-4 h-4 text-purple-600" /> Meu Histórico Acadêmico de Notas
+            <Award className="w-4 h-4 text-purple-600" /> Minhas notas
           </h2>
 
           <div className="space-y-3">
@@ -164,24 +162,23 @@ export const StudentAssessmentsView: React.FC = () => {
                     <span className="text-xs font-bold text-slate-900">
                       {assessments.find((assessment) => assessment.id === r.assessmentId)?.title || 'Quiz'}
                     </span>
-                    <Badge variant={r.score >= (r.maxScore ?? 100) * 0.7 ? 'emerald' : 'amber'} size="sm">
-                      Nota: {r.score} / {r.maxScore ?? 100}
+                    <Badge variant={r.status === 'graded' && r.score >= (r.maxScore ?? 100) * 0.7 ? 'emerald' : 'amber'} size="sm">
+                      {r.status === 'graded' ? `Nota: ${r.score} / ${r.maxScore ?? 100}` : 'Aguardando correção'}
                     </Badge>
                   </div>
 
-                  <div className="p-3 bg-purple-50/50 rounded-xl border border-purple-100 text-xs">
+                  {r.feedback && <div className="p-3 bg-purple-50/50 rounded-xl border border-purple-100 text-xs">
                     <span className="font-semibold text-purple-900 block mb-1">
-                      Comentário do Professor Mentor:
+                      Comentário do professor:
                     </span>
-                    <p className="text-slate-700 italic">
-                      "{r.feedback || 'Bom domínio gramatical! Continue praticando os phrasal verbs.'}"
-                    </p>
-                  </div>
+                    <p className="whitespace-pre-wrap break-words text-slate-700">{r.feedback}</p>
+                  </div>}
 
-                  <div className="pt-2 text-[10px] text-slate-400 flex items-center justify-between">
-                    <span>Corrigido pelo docente</span>
-                    <span>{r.gradedAt ? new Date(r.gradedAt).toLocaleDateString('pt-BR') : 'Recentemente'}</span>
-                  </div>
+                  {r.gradedAt && (
+                    <p className="pt-2 text-[10px] text-slate-500">
+                      {r.gradedBy ? 'Corrigido pelo professor' : 'Corrigido automaticamente'} em {new Date(r.gradedAt).toLocaleDateString('pt-BR')}
+                    </p>
+                  )}
                 </Card>
               ))
             ) : (
@@ -198,7 +195,7 @@ export const StudentAssessmentsView: React.FC = () => {
         isOpen={Boolean(activeQuiz)}
         onClose={() => setActiveQuiz(null)}
         title={activeQuiz?.title || 'Avaliação de Inglês'}
-        description="Leia atentamente cada enunciado e escolha a alternativa correta."
+        description={activeQuiz?.description || 'Responda todas as perguntas antes de enviar.'}
         maxWidth="2xl"
       >
         {activeQuiz && (
@@ -206,13 +203,15 @@ export const StudentAssessmentsView: React.FC = () => {
             {completedResult ? (
               <div className="p-6 text-center space-y-3 bg-emerald-50 rounded-2xl border border-emerald-200">
                 <CheckCircle className="w-12 h-12 text-emerald-600 mx-auto" />
-                <h3 className="text-lg font-bold text-emerald-900">Teste Concluído!</h3>
-                <p className="text-xs text-emerald-700">
+                <h3 className="text-lg font-bold text-emerald-900">Respostas enviadas!</h3>
+                {completedResult.status !== 'graded' ? (
+                  <p className="text-xs text-emerald-800">Seu professor vai corrigir e a nota aparece aqui.</p>
+                ) : <p className="text-xs text-emerald-700">
                   Sua pontuação final:{' '}
                   <strong className="text-base font-bold">
                     {completedResult.score} / {completedResult.maxScore} pontos
                   </strong>
-                </p>
+                </p>}
                 <Button size="sm" onClick={() => setActiveQuiz(null)}>
                   Fechar Avaliação
                 </Button>
@@ -225,7 +224,11 @@ export const StudentAssessmentsView: React.FC = () => {
                       <p className="font-bold text-slate-900 text-xs">
                         Pergunta {qIndex + 1}: {q.prompt}
                       </p>
-                      <div className="space-y-2">
+                      {q.type === 'open_text' ? (
+                        <textarea rows={4} maxLength={5000} aria-label={`Resposta da pergunta ${qIndex + 1}`} value={selectedAnswers[q.id] || ''}
+                          onChange={(event) => setSelectedAnswers({ ...selectedAnswers, [q.id]: event.target.value })}
+                          placeholder="Escreva sua resposta" className="w-full rounded-lg border border-slate-300 p-2.5 text-xs text-slate-900" />
+                      ) : <div className="space-y-2">
                         {(q.options || []).map((opt) => {
                           const isSelected = selectedAnswers[q.id] === opt;
                           return (
@@ -249,7 +252,7 @@ export const StudentAssessmentsView: React.FC = () => {
                             </label>
                           );
                         })}
-                      </div>
+                      </div>}
                     </div>
                   ))}
                 </div>
@@ -261,9 +264,9 @@ export const StudentAssessmentsView: React.FC = () => {
                   <Button
                     onClick={handleSubmitQuiz}
                     isLoading={isSubmitting}
-                    disabled={(activeQuiz.questions || []).some((question) => !selectedAnswers[question.id])}
+                    disabled={(activeQuiz.questions || []).some((question) => !selectedAnswers[question.id]?.trim())}
                   >
-                    Enviar Respostas para Correção
+                    Enviar respostas
                   </Button>
                 </div>
               </>

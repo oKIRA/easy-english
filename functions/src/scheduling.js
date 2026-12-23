@@ -15,23 +15,7 @@ const isOpen = (booking) => booking.status === 'confirmed' || booking.status ===
 export const openBookingsQuery = (db, teacherId) =>
   db.collection('bookings').where('teacherId', '==', teacherId).where('status', 'in', ['confirmed', 'pending']);
 
-function notification(userId, type, title, startAt, bookingId) {
-  const when = new Date(startAt).toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',
-  });
-  return {
-    userId, type, title,
-    message: `${title}: ${when} (horário de Brasília).`,
-    relatedEntityId: bookingId,
-    readAt: null,
-    createdAt: new Date().toISOString(),
-  };
-}
-
-function writeSideEffects(tx, db, { booking, actorId, actorName, action, type, title }) {
-  for (const userId of [booking.studentId, booking.teacherId]) {
-    tx.set(db.collection('notifications').doc(), notification(userId, type, title, booking.startAt, booking.id));
-  }
+function writeAudit(tx, db, { booking, actorId, actorName, action }) {
   tx.set(db.collection('auditLogs').doc(), {
     actorId, actorName, action,
     entityType: 'bookings',
@@ -128,15 +112,15 @@ export async function bookLesson(db, { studentId, slotId, notes = '' }, getBusy)
     const stamps = { createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() };
     tx.create(bookingRef, { ...booking, ...stamps });
     tx.update(slotRef, { status: 'booked', bookingId: booking.id, updatedAt: FieldValue.serverTimestamp() });
-    writeSideEffects(tx, db, {
+    writeAudit(tx, db, {
       booking, actorId: studentId, actorName: studentSnap.data()?.name || 'Aluno',
-      action: 'BOOK_LESSON_CONFIRMED', type: 'booking_created', title: 'Aula agendada',
+      action: 'BOOK_LESSON_CONFIRMED',
     });
     return booking;
   });
 }
 
-async function readOpenBooking(tx, db, uid, bookingId, { allowStudent }) {
+async function readOpenBooking(tx, db, uid, bookingId, { allowStudent, allowDone = false }) {
   const [bookingSnap, actorSnap] = await Promise.all([
     tx.get(db.doc(`bookings/${bookingId}`)), tx.get(db.doc(`users/${uid}`)),
   ]);
@@ -145,7 +129,9 @@ async function readOpenBooking(tx, db, uid, bookingId, { allowStudent }) {
   const allowed = booking && (booking.teacherId === uid || actor?.role === 'admin'
     || (allowStudent && booking.studentId === uid));
   if (!allowed) throw new AgendaError('permission-denied', 'Você não pode alterar esta aula.');
-  if (!isOpen(booking)) throw new AgendaError('failed-precondition', 'Esta aula já foi cancelada ou concluída.');
+  // Só o professor mexe em aula já marcada como feita.
+  const undoable = allowDone && booking.status === 'completed' && booking.studentId !== uid;
+  if (!isOpen(booking) && !undoable) throw new AgendaError('failed-precondition', 'Esta aula já foi cancelada ou concluída.');
   // Reservas antigas não têm slotId.
   const slotSnap = booking.slotId ? await tx.get(db.doc(`availabilitySlots/${booking.slotId}`)) : null;
   const ownsSlot = slotSnap?.exists && slotSnap.data().bookingId === bookingId;
@@ -155,7 +141,7 @@ async function readOpenBooking(tx, db, uid, bookingId, { allowStudent }) {
 /** Aluno cancela: horário volta a ficar livre. Professor cancela: horário fica bloqueado. */
 export async function cancelLesson(db, { uid, bookingId }) {
   return db.runTransaction(async (tx) => {
-    const { booking, actor, slotRef } = await readOpenBooking(tx, db, uid, bookingId, { allowStudent: true });
+    const { booking, actor, slotRef } = await readOpenBooking(tx, db, uid, bookingId, { allowStudent: true, allowDone: true });
     const byStudent = booking.studentId === uid;
     tx.update(db.doc(`bookings/${bookingId}`), {
       status: 'cancelled', cancelledBy: uid, calendarSyncStatus: 'pending', emailStatus: 'pending',
@@ -166,11 +152,32 @@ export async function cancelLesson(db, { uid, bookingId }) {
         status: byStudent ? 'available' : 'blocked', bookingId: null, updatedAt: FieldValue.serverTimestamp(),
       });
     }
-    writeSideEffects(tx, db, {
+    writeAudit(tx, db, {
       booking, actorId: uid, actorName: actor?.name || '',
-      action: 'BOOKING_CANCELLED', type: 'booking_cancelled', title: 'Aula cancelada',
+      action: 'BOOKING_CANCELLED',
     });
     return { status: 'cancelled' };
+  });
+}
+
+/** Desfaz "aula feita" marcada por engano: a aula volta para a agenda. */
+export async function reopenLesson(db, { uid, bookingId }) {
+  return db.runTransaction(async (tx) => {
+    const { booking, actor } = await readOpenBooking(tx, db, uid, bookingId, { allowStudent: false, allowDone: true });
+    if (isOpen(booking)) throw new AgendaError('failed-precondition', 'Esta aula já está na agenda.');
+    if (ms(booking.endAt) <= Date.now()) {
+      throw new AgendaError('failed-precondition', 'O horário desta aula já passou, então ela continua como feita.');
+    }
+    const open = await tx.get(openBookingsQuery(db, booking.teacherId));
+    if (open.docs.some((d) => overlaps(booking, d.data()))) {
+      throw new AgendaError('already-exists', 'Já existe outra aula neste horário.');
+    }
+    tx.update(db.doc(`bookings/${bookingId}`), { status: 'confirmed', updatedAt: FieldValue.serverTimestamp() });
+    writeAudit(tx, db, {
+      booking, actorId: uid, actorName: actor?.name || '',
+      action: 'BOOKING_REOPENED',
+    });
+    return { ...booking, status: 'confirmed' };
   });
 }
 
@@ -193,9 +200,9 @@ export async function rescheduleLesson(db, { uid, bookingId, startAt }) {
       calendarSyncStatus: 'pending', emailStatus: 'pending', updatedAt: FieldValue.serverTimestamp(),
     });
     if (slotRef) tx.update(slotRef, { status: 'blocked', bookingId: null, updatedAt: FieldValue.serverTimestamp() });
-    writeSideEffects(tx, db, {
+    writeAudit(tx, db, {
       booking: { ...booking, ...next }, actorId: uid, actorName: actor?.name || '',
-      action: 'BOOKING_RESCHEDULED', type: 'booking_created', title: 'Aula remarcada',
+      action: 'BOOKING_RESCHEDULED',
     });
     return next;
   });

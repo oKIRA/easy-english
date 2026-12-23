@@ -17,20 +17,12 @@ export interface User {
   activeTeacherId?: string;
 }
 
-export interface BookingSettings {
-  slotDurationMinutes: number;
-  advanceNoticeHours: number;
-  cancellationNoticeHours: number;
-  maxAdvanceDays: number;
-}
-
 export interface TeacherProfile {
   teacherId: string;
   bio: string;
   specialties: string[];
   languages: string[];
   timezone: string;
-  bookingSettings: BookingSettings;
   isAcceptingStudents: boolean;
   createdAt: string;
   updatedAt: string;
@@ -143,12 +135,25 @@ export interface StudentFeedback {
   createdAt: string;
 }
 
+export interface StudentQuestion {
+  id: string;
+  studentId: string;
+  studentName: string;
+  teacherId: string;
+  /** Material sobre o qual o aluno perguntou; vazio quando é uma dúvida geral. */
+  title: string;
+  question: string;
+  answer: string;
+  status: 'open' | 'answered';
+  createdAt: string;
+  answeredAt?: string;
+}
+
 export interface AssessmentQuestion {
   id: string;
   prompt: string;
   type: 'multiple_choice' | 'open_text' | 'true_false';
   options?: string[];
-  correctAnswer?: string;
   points: number;
 }
 
@@ -251,32 +256,9 @@ export interface MediaAsset {
   durationSeconds?: number;
   status: 'active' | 'processing' | 'expired' | 'deleted';
   visibility: string;
-  expiresAt?: string | null;
-  quotaReservationId?: string;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
-}
-
-export interface StorageQuota {
-  id: string;
-  scopeType: 'global' | 'teacher';
-  scopeId: string; // 'global' or teacherId
-  limitBytes: number;
-  usedBytes: number;
-  reservedBytes: number;
-  updatedAt: string;
-}
-
-export interface Notification {
-  id: string;
-  userId: string;
-  type: 'booking_created' | 'booking_cancelled' | 'new_grade' | 'new_material' | 'assignment_due' | 'system';
-  title: string;
-  message: string;
-  relatedEntityId?: string;
-  readAt?: string | null;
-  createdAt: string;
 }
 
 export interface AuditLog {
@@ -290,6 +272,12 @@ export interface AuditLog {
   targetUserId?: string;
   metadata?: Record<string, unknown>;
   createdAt: string;
+}
+
+/** Escolhida pelo aluno; o professor também vê. */
+export interface DashboardAppearance {
+  color?: string;
+  emoji?: string;
 }
 
 export interface DashboardItem {

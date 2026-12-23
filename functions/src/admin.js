@@ -9,6 +9,7 @@ const USER_FIELDS = [
   ['bookings', ['studentId', 'teacherId']],
   ['studentMaterials', ['studentId', 'teacherId']],
   ['studentFeedback', ['studentId', 'teacherId']],
+  ['studentQuestions', ['studentId', 'teacherId']],
   ['studentDashboards', ['studentId']],
   ['studentProgress', ['studentId']],
   ['integrationConnections', ['userId']],
@@ -16,6 +17,7 @@ const USER_FIELDS = [
   ['notifications', ['userId']],
   ['availabilitySlots', ['teacherId']],
   ['assessments', ['teacherId']],
+  ['assessmentKeys', ['teacherId']],
   ['learningAssets', ['teacherId']],
   ['mediaAssets', ['teacherId', 'ownerId']],
   ['lessons', ['teacherId']],
@@ -25,7 +27,7 @@ const USER_FIELDS = [
 const CHILDREN = {
   courses: [['modules', 'courseId'], ['lessons', 'courseId'], ['learningAssets', 'courseId']],
   modules: [['lessons', 'moduleId']],
-  assessments: [['assessmentResults', 'assessmentId']],
+  assessments: [['assessmentResults', 'assessmentId'], ['assessmentKeys', 'assessmentId']],
 };
 export const DELETABLE = [
   ...USER_FIELDS.map(([name]) => name),
@@ -103,7 +105,7 @@ export async function deleteUserData(db, { actorId, userId, keepAccount, ownerEm
   await deleteAll(db, [...refs.values()]);
 
   if (keepAccount) {
-    await userRef.update({ activeTeacherId: FieldValue.delete(), profileResetAt: new Date().toISOString() });
+    await userRef.update({ activeTeacherId: FieldValue.delete() });
   } else {
     if (user.email) await db.doc(`userInvitations/${user.email.toLowerCase()}`).delete();
     // O perfil sai por último: se a exclusão do login falhar, dá para tentar de novo.
@@ -112,6 +114,18 @@ export async function deleteUserData(db, { actorId, userId, keepAccount, ownerEm
   }
   await audit(db, actorId, keepAccount ? 'RESET_USER_PROFILE' : 'DELETE_USER', 'users', userId, { deletedDocuments: refs.size });
   return { deleted: refs.size };
+}
+
+/** Professor apaga o próprio conteúdo, com tudo o que depende dele. */
+export async function deleteOwnContent(db, { uid, collection, id }) {
+  if (!['courses', 'modules', 'lessons', 'assessments'].includes(collection)) {
+    throw new AgendaError('invalid-argument', 'Tipo de conteúdo inválido.');
+  }
+  const data = (await db.doc(`${collection}/${id}`).get()).data();
+  // O módulo não guarda o professor: vale o dono do curso.
+  const owner = collection === 'modules' && data ? (await db.doc(`courses/${data.courseId}`).get()).data() : data;
+  if (!owner || owner.teacherId !== uid) throw new AgendaError('permission-denied', 'Este conteúdo não é seu ou já foi excluído.');
+  return deleteRecord(db, { actorId: uid, collection, id }, {});
 }
 
 export async function deleteRecord(db, { actorId, collection, id }, { cancelOnGoogle, revokeGoogle }) {

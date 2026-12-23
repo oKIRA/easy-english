@@ -111,12 +111,6 @@ export const UserManagement: React.FC = () => {
             specialties: [],
             languages: [],
             timezone: 'America/Sao_Paulo',
-            bookingSettings: {
-              slotDurationMinutes: 45,
-              advanceNoticeHours: 12,
-              cancellationNoticeHours: 24,
-              maxAdvanceDays: 30,
-            },
             isAcceptingStudents: true,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -452,9 +446,9 @@ export const UserManagement: React.FC = () => {
         description="A conta e o histórico de auditoria serão preservados."
       >
         <p className="text-sm text-slate-600">
-          Esta ação apaga os dados acadêmicos, vínculos, avaliações, reservas, notificações e integrações de{' '}
+          Esta ação apaga os dados acadêmicos, vínculos, avaliações, reservas, perguntas e integrações de{' '}
           <strong>{userToReset?.name}</strong>. Para professores, também remove cursos e materiais criados por esse perfil.
-          Anotações salvas no navegador serão limpas quando a pessoa abrir o caderno novamente. Esta operação não pode ser desfeita.
+          Esta operação não pode ser desfeita.
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" type="button" onClick={() => setUserToReset(null)} disabled={isResetting}>

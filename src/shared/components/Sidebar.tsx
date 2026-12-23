@@ -17,6 +17,7 @@ import {
   ChevronRight,
   LogOut,
   Trash2,
+  MessageCircleQuestion,
 } from 'lucide-react';
 import { useAuth } from '../../modules/auth/AuthContext';
 import { ROLE_LABELS, roleOptionOf } from '../roles';
@@ -30,6 +31,8 @@ export interface SidebarProps {
   onClose?: () => void;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
+  /** Perguntas de alunos esperando resposta. */
+  openQuestions?: number;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -39,6 +42,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClose,
   isCollapsed = false,
   onToggleCollapse,
+  openQuestions = 0,
 }) => {
   const { currentUser, activeRole, isAdmin, signOut } = useAuth();
 
@@ -46,7 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const studentNav = [
     { id: 'overview', label: 'Visão geral', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'courses', label: 'Meus estudos', icon: <BookOpen className="w-4 h-4" /> },
-    { id: 'notes', label: 'Materiais e anotações', icon: <FileText className="w-4 h-4" /> },
+    { id: 'notes', label: 'Materiais e perguntas', icon: <FileText className="w-4 h-4" /> },
     { id: 'assessments', label: 'Atividades e tarefas', icon: <CheckSquare className="w-4 h-4" /> },
     { id: 'schedule', label: 'Agenda', icon: <Calendar className="w-4 h-4" /> },
     { id: 'progress', label: 'Meu dashboard', icon: <BarChart3 className="w-4 h-4" /> },
@@ -61,6 +65,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'assessments', label: 'Dashboard dos alunos', icon: <CheckSquare className="w-4 h-4" /> },
     { id: 'schedule', label: 'Agenda e horários', icon: <Calendar className="w-4 h-4" /> },
     { id: 'students', label: 'Alunos', icon: <Users className="w-4 h-4" /> },
+    { id: 'questions', label: 'Perguntas dos alunos', icon: <MessageCircleQuestion className="w-4 h-4" /> },
     { id: 'media', label: 'Vídeos e gravação', icon: <Video className="w-4 h-4" /> },
     { id: 'settings', label: 'Configurações', icon: <Settings className="w-4 h-4" /> },
   ];
@@ -70,7 +75,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'users', label: 'Usuários e permissões', icon: <Users className="w-4 h-4" /> },
     { id: 'relationships', label: 'Vínculos aluno-professor', icon: <Link2 className="w-4 h-4" /> },
     { id: 'notes', label: 'Área do Professor', icon: <FileText className="w-4 h-4" /> },
-    { id: 'storage', label: 'Cotas e armazenamento', icon: <HardDrive className="w-4 h-4" /> },
+    { id: 'storage', label: 'Armazenamento', icon: <HardDrive className="w-4 h-4" /> },
     { id: 'audit', label: 'Logs de auditoria', icon: <FileCheck2 className="w-4 h-4" /> },
     { id: 'data', label: 'Excluir dados', icon: <Trash2 className="w-4 h-4" /> },
     { id: 'settings', label: 'Configurações', icon: <Settings className="w-4 h-4" /> },
@@ -131,6 +136,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="p-3 space-y-1">
             {navItems.map((item) => {
               const isActive = currentView === item.id;
+              const pending = item.id === 'questions' ? openQuestions : 0;
               return (
                 <button
                   key={item.id}
@@ -139,7 +145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onClose?.();
                   }}
                   title={isCollapsed ? item.label : undefined}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium transition-all duration-150 ${
+                  className={`flex w-full items-center relative gap-3 rounded-xl px-3 py-2.5 text-xs font-medium transition-all duration-150 ${
                     isCollapsed ? 'justify-center px-2' : 'text-left'
                   } ${
                     isActive
@@ -151,6 +157,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {item.icon}
                   </span>
                   {!isCollapsed && <span className="truncate">{item.label}</span>}
+                  {pending > 0 && (
+                    <span className={`flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white ${
+                      isCollapsed ? 'absolute right-1 top-0.5' : 'ml-auto'}`}>
+                      {pending > 99 ? '99+' : pending}
+                    </span>
+                  )}
                 </button>
               );
             })}

@@ -9,6 +9,7 @@ import { Button } from '../../shared/design-system/Button';
 import { Card } from '../../shared/design-system/Card';
 import { Input } from '../../shared/design-system/Input';
 import { useToast } from '../../shared/design-system/Toast';
+import { accentOf, AppearancePicker, DashboardCover } from './appearance';
 import { lessonKey, useStudentProgress } from './studentProgress';
 
 type Filter = 'all' | 'pending' | 'done';
@@ -52,7 +53,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ studentId, s
   const [filter, setFilter] = useState<Filter>('all');
   const [newItem, setNewItem] = useState({ section: '', title: '', url: '' });
   const [isSaving, setIsSaving] = useState(false);
-  const { done, setItemDone, progressError } = useStudentProgress(studentId);
+  const { done, setItemDone, appearance, saveAppearance, progressError } = useStudentProgress(studentId);
   const { success, error } = useToast();
 
   useEffect(() => {
@@ -135,6 +136,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ studentId, s
   return (
     <div className="space-y-5">
       <Card>
+        <DashboardCover appearance={appearance} />
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900">Dashboard de {studentName || 'aluno'}</h2>
@@ -144,12 +146,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ studentId, s
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label="Progresso"
           aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-          <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${percent}%` }} />
+          <div className="h-full rounded-full transition-all" style={{ width: `${percent}%`, backgroundColor: accentOf(appearance) }} />
         </div>
         {mode === 'student' && message && (
           <p className="mt-4 whitespace-pre-wrap rounded-lg bg-blue-50 p-3 text-sm text-blue-950">{message}</p>
         )}
         {progressError && <p className="mt-3 text-xs text-rose-700">Não foi possível carregar as marcações: {progressError}</p>}
+        {mode === 'student' && <AppearancePicker appearance={appearance} onChange={saveAppearance} />}
       </Card>
 
       {mode === 'teacher' && (

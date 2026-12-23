@@ -2,7 +2,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { bookLesson, cancelLesson, listOpenSlots, rescheduleLesson } from '../src/scheduling.js';
+import { bookLesson, cancelLesson, listOpenSlots, reopenLesson, rescheduleLesson } from '../src/scheduling.js';
 import { applyZoomRoom, changeKind, syncBooking } from '../src/sync.js';
 import { buildMime, eventIdFor, saveEvent, toAgendaEvent } from '../src/google.js';
 
@@ -69,6 +69,32 @@ test('remarcar respeita conflitos e papel', async () => {
   await assert.rejects(rescheduleLesson(db, { uid: 'a', bookingId: a.id, startAt: at(72) }), { code: 'permission-denied' });
   await rescheduleLesson(db, { uid: 't', bookingId: a.id, startAt: at(72) });
   assert.ok((await read(`bookings/${a.id}`)).rescheduledAt);
+});
+
+test('desfazer "feita" devolve a aula à agenda; aluno não pode, e conflito impede', async () => {
+  const a = await bookLesson(db, { studentId: 'a', slotId: 's1' }, free);
+  await assert.rejects(reopenLesson(db, { uid: 't', bookingId: a.id }), { code: 'failed-precondition' });
+  await db.doc(`bookings/${a.id}`).update({ status: 'completed' });
+  await assert.rejects(reopenLesson(db, { uid: 'a', bookingId: a.id }), { code: 'permission-denied' });
+  await assert.rejects(cancelLesson(db, { uid: 'a', bookingId: a.id }), { code: 'failed-precondition' });
+  await assert.rejects(rescheduleLesson(db, { uid: 't', bookingId: a.id, startAt: at(72) }), { code: 'failed-precondition' });
+  const done = await read(`bookings/${a.id}`);
+  await reopenLesson(db, { uid: 't', bookingId: a.id });
+  const reopened = await read(`bookings/${a.id}`);
+  assert.equal(reopened.status, 'confirmed');
+  assert.equal(changeKind(done, reopened), null);
+
+  await db.doc(`bookings/${a.id}`).update({ status: 'completed' });
+  const b = await bookLesson(db, { studentId: 'b', slotId: 's2' }, free);
+  await assert.rejects(reopenLesson(db, { uid: 't', bookingId: a.id }), { code: 'already-exists' });
+  await cancelLesson(db, { uid: 't', bookingId: b.id });
+  // O professor também pode trocar "feita" por "cancelada".
+  await cancelLesson(db, { uid: 't', bookingId: a.id });
+  assert.equal((await read(`bookings/${a.id}`)).status, 'cancelled');
+  assert.equal((await read('availabilitySlots/s1')).status, 'blocked');
+
+  await db.doc('bookings/past').set({ ...a, id: 'past', status: 'completed', startAt: at(-3), endAt: at(-2) });
+  await assert.rejects(reopenLesson(db, { uid: 't', bookingId: 'past' }), { code: 'failed-precondition' });
 });
 
 test('sincronização envia um e-mail a cada um, sem repetir, e registra falhas', async () => {

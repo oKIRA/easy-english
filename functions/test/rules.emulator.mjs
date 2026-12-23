@@ -1,4 +1,5 @@
 import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
@@ -100,11 +101,48 @@ test('dashboard: professor do aluno monta, aluno só marca o que fez', async () 
   await assertFails(setDoc(doc(as('t'), 'studentDashboards/x'), { studentId: 'x' }));
   await assertSucceeds(setDoc(doc(as('a'), 'studentProgress/a'), progress));
   await assertFails(setDoc(doc(as('a'), 'studentProgress/a'), { ...progress, nota: 10 }));
+  const look = (appearance) => setDoc(doc(as('a'), 'studentProgress/a'), { studentId: 'a', appearance }, { merge: true });
+  await assertSucceeds(look({ color: 'pink', emoji: '🚀' }));
+  assert.deepEqual((await getDoc(doc(as('a'), 'studentProgress/a'))).data().done, progress.done);
+  await assertFails(look({ color: 'x'.repeat(21) }));
+  await assertFails(look({ url: 'x' }));
+  await env.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), 'users/n'), { role: 'student', activeTeacherId: 't' }));
+  await assertSucceeds(setDoc(doc(as('n'), 'studentProgress/n'), { studentId: 'n', appearance: { color: 'pink' } }, { merge: true }));
   await assertFails(setDoc(doc(as('x'), 'studentProgress/a'), progress));
   await assertFails(setDoc(doc(as('t'), 'studentProgress/a'), progress));
   await assertFails(deleteDoc(doc(as('a'), 'studentProgress/a')));
   await assertSucceeds(getDoc(doc(as('t'), 'studentProgress/a')));
   await assertFails(getDoc(doc(as('x'), 'studentProgress/a')));
+});
+
+test('perguntas: aluno pergunta ao próprio professor e só ele responde', async () => {
+  const question = { studentId: 'a', studentName: 'A', teacherId: 't', title: '', question: 'Por quê?', answer: '', status: 'open', createdAt: 'x' };
+  const ref = (uid, id = 'p') => doc(as(uid), 'studentQuestions', id);
+  await assertSucceeds(setDoc(ref('a'), question));
+  await assertFails(setDoc(ref('a', 'p2'), { ...question, teacherId: 'outro' }));
+  await assertFails(setDoc(ref('a', 'p2'), { ...question, status: 'answered', answer: 'eu mesmo' }));
+  await assertFails(setDoc(ref('x', 'p2'), question));
+  await assertFails(updateDoc(ref('a'), { answer: 'ok', status: 'answered' }));
+  await assertFails(getDoc(ref('x')));
+  await assertFails(updateDoc(ref('t'), { question: 'outra', answer: 'ok', status: 'answered' }));
+  await assertSucceeds(updateDoc(ref('t'), { answer: 'Porque sim.', status: 'answered', answeredAt: 'x' }));
+  await assertSucceeds(getDocs(query(collection(as('a'), 'studentQuestions'), where('studentId', '==', 'a'))));
+  await assertSucceeds(getDocs(query(collection(as('t'), 'studentQuestions'), where('teacherId', '==', 't'))));
+});
+
+test('gabarito: professor grava junto com a avaliação e o aluno nunca lê', async () => {
+  const save = (uid, id) => {
+    const db = as(uid);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'assessments', id), { teacherId: uid, status: 'published' });
+    batch.set(doc(db, 'assessmentKeys', id), { teacherId: uid, assessmentId: id, answers: { 1: 'x' } });
+    return batch.commit();
+  };
+  await assertSucceeds(save('t', 'nova'));
+  await assertSucceeds(getDoc(doc(as('t'), 'assessmentKeys/nova')));
+  await assertFails(getDoc(doc(as('a'), 'assessmentKeys/nova')));
+  await assertFails(save('a', 'do-aluno'));
+  await assertFails(setDoc(doc(as('new'), 'assessmentKeys/nova'), { teacherId: 'new', answers: {} }));
 });
 
 test('aulas do curso: professor lê todas as suas; aluno, só as publicadas', async () => {

@@ -3,8 +3,10 @@ import { AgendaError } from './scheduling.js';
 
 /** A nota é calculada aqui para que o aluno não possa escolher a própria nota. */
 export async function submitAssessment(db, { studentId, assessmentId, answers }) {
-  const [assessmentSnap, studentSnap] = await Promise.all([
+  // O gabarito fica à parte porque o aluno consegue ler a avaliação.
+  const [assessmentSnap, studentSnap, keySnap] = await Promise.all([
     db.doc(`assessments/${assessmentId}`).get(), db.doc(`users/${studentId}`).get(),
+    db.doc(`assessmentKeys/${assessmentId}`).get(),
   ]);
   const assessment = assessmentSnap.data();
   if (assessment?.status !== 'published' || studentSnap.data()?.activeTeacherId !== assessment.teacherId) {
@@ -16,14 +18,15 @@ export async function submitAssessment(db, { studentId, assessmentId, answers })
     throw new AgendaError('invalid-argument', 'Responda todas as perguntas antes de enviar.');
   }
   const needsTeacher = questions.some((q) => q.type === 'open_text');
-  const score = questions.reduce((sum, q) => sum + (q.correctAnswer && given[q.id] === q.correctAnswer ? q.points : 0), 0);
+  const key = keySnap.data()?.answers || {};
+  const score = questions.reduce((sum, q) => sum + (key[q.id] && given[q.id] === key[q.id] ? q.points : 0), 0);
   const id = `res-${studentId}-${assessmentId}`;
   const now = new Date().toISOString();
   const result = {
     id, assessmentId, studentId, teacherId: assessment.teacherId, score, maxScore: assessment.maxScore, answers: given,
-    feedback: needsTeacher ? '' : 'Quiz corrigido automaticamente.',
+    feedback: '',
     status: needsTeacher ? 'submitted' : 'graded',
-    gradedBy: needsTeacher ? null : assessment.teacherId,
+    gradedBy: null,
     gradedAt: needsTeacher ? null : now,
   };
   const stamp = FieldValue.serverTimestamp();

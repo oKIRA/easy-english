@@ -6,9 +6,9 @@ import {
   FileText,
   Clock,
   Layers,
-  ChevronRight,
   Eye,
-  CheckCircle2,
+  EyeOff,
+  Pencil,
   Trash2,
 } from 'lucide-react';
 import {
@@ -21,17 +21,24 @@ import {
   where,
   serverTimestamp,
 } from 'firebase/firestore';
-import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { db, storage } from '../../infrastructure/firebase/firebase';
+import { db } from '../../infrastructure/firebase/firebase';
+import { errorText } from '../../services/schedulingService';
+import { fileExtension, uploadFile } from '../../services/storageService';
 import { useAuth } from '../auth/AuthContext';
-import { Course, CourseModule, Lesson } from '../../shared/types';
+import { Course, CourseModule, Lesson, MediaAsset } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
-import { Card, CardHeader } from '../../shared/design-system/Card';
+import { ActionMenu } from '../../shared/design-system/ActionMenu';
+import { Card } from '../../shared/design-system/Card';
 import { Modal } from '../../shared/design-system/Modal';
 import { Input } from '../../shared/design-system/Input';
 import { useToast } from '../../shared/design-system/Toast';
 import { WordEditor } from '../../shared/design-system/WordEditor';
+import { ConfirmDelete, DeleteTarget } from './ConfirmDelete';
+
+const LEVELS = ['A1 - A2 Elementary', 'B1 - B2 Intermediate', 'C1 - C2 Advanced / Mastery', 'Business & Executive'];
+// Depois de excluir um item, contar a lista repetiria um número já usado.
+const nextOrder = (items: { order: number }[]) => Math.max(0, ...items.map((item) => item.order)) + 1;
 
 export const TeacherCoursesView: React.FC = () => {
   const { currentUser } = useAuth();
@@ -43,14 +50,18 @@ export const TeacherCoursesView: React.FC = () => {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [editingModule, setEditingModule] = useState<CourseModule | null>(null);
+  const [editingLesson, setEditingLesson] = useState<Lesson | null>(null);
+
   // Modal: New Course
   const [isCourseModalOpen, setIsCourseModalOpen] = useState(false);
   const [courseTitle, setCourseTitle] = useState('');
   const [courseDesc, setCourseDesc] = useState('');
   const [courseCoverImageUrl, setCourseCoverImageUrl] = useState('');
   const [courseCoverFile, setCourseCoverFile] = useState<File | null>(null);
-  const [courseLevel, setCourseLevel] = useState('B1 - B2 Intermediate');
-  const [courseVisibility, setCourseVisibility] = useState<'all_my_students' | 'enrolled_only'>('all_my_students');
+  const [courseLevel, setCourseLevel] = useState(LEVELS[1]);
 
   // Modal: New Module
   const [isModuleModalOpen, setIsModuleModalOpen] = useState(false);
@@ -65,6 +76,7 @@ export const TeacherCoursesView: React.FC = () => {
   const [lessonDuration, setLessonDuration] = useState(25);
   const [lessonVideoUrl, setLessonVideoUrl] = useState('');
   const [lessonText, setLessonText] = useState('');
+  const [videoLibrary, setVideoLibrary] = useState<MediaAsset[]>([]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { success, error } = useToast();
@@ -120,7 +132,42 @@ export const TeacherCoursesView: React.FC = () => {
     loadCourses();
   }, [teacherId]);
 
-  const handleCreateCourse = async (e: React.FormEvent) => {
+  useEffect(() => {
+    if (!isLessonModalOpen || !teacherId) return;
+    getDocs(query(collection(db, 'mediaAssets'), where('teacherId', '==', teacherId)))
+      .then((snap) => setVideoLibrary(snap.docs.map((d) => ({ ...d.data(), id: d.id } as MediaAsset)).filter((m) => m.downloadUrl)))
+      .catch((e) => console.error('Failed to load video library:', e));
+  }, [isLessonModalOpen, teacherId]);
+
+  const openCourse = (course?: Course) => {
+    setEditingCourse(course || null);
+    setCourseTitle(course?.title || '');
+    setCourseDesc(course?.description || '');
+    setCourseCoverImageUrl(course?.coverImageUrl || '');
+    setCourseCoverFile(null);
+    setCourseLevel(course?.level || LEVELS[1]);
+    setIsCourseModalOpen(true);
+  };
+
+  const openModule = (module?: CourseModule) => {
+    setEditingModule(module || null);
+    setModuleTitle(module?.title || '');
+    setModuleDesc(module?.description || '');
+    setIsModuleModalOpen(true);
+  };
+
+  const openLesson = (moduleId: string, lesson?: Lesson) => {
+    setTargetModuleId(moduleId);
+    setEditingLesson(lesson || null);
+    setLessonTitle(lesson?.title || '');
+    setLessonContentType(lesson?.contentType === 'text' ? 'text' : 'video');
+    setLessonDuration(lesson?.estimatedDuration || 25);
+    setLessonVideoUrl(lesson?.videoUrl || '');
+    setLessonText(lesson?.contentText || '');
+    setIsLessonModalOpen(true);
+  };
+
+  const handleSaveCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!teacherId) {
       error('Não foi possível identificar o professor autenticado.');
@@ -134,34 +181,43 @@ export const TeacherCoursesView: React.FC = () => {
       return;
     }
 
-    let uploadedCover: ReturnType<typeof ref> | null = null;
+    let uploadedCover: Awaited<ReturnType<typeof uploadFile>> | null = null;
     let courseSaved = false;
     try {
       setIsSubmitting(true);
-      const newCourseId = `course-${Date.now()}`;
+      const courseId = editingCourse?.id || `course-${Date.now()}`;
       let coverImageUrl = courseCoverImageUrl.trim() || null;
       if (courseCoverFile) {
-        const extension = courseCoverFile.name.match(/\.[a-zA-Z0-9]+$/)?.[0] || '';
-        uploadedCover = ref(storage, `course-covers/${teacherId}/${newCourseId}${extension}`);
-        await uploadBytes(uploadedCover, courseCoverFile, { contentType: courseCoverFile.type });
-        coverImageUrl = await getDownloadURL(uploadedCover);
+        // Nome novo a cada envio: se salvar falhar, a capa em uso continua lá.
+        uploadedCover = await uploadFile(
+          `course-covers/${teacherId}/${courseId}.${Date.now()}${fileExtension(courseCoverFile.name)}`, courseCoverFile);
+        coverImageUrl = uploadedCover.url;
       }
+      const fields = { title: courseTitle, description: courseDesc, level: courseLevel, coverImageUrl };
+
+      if (editingCourse) {
+        await updateDoc(doc(db, 'courses', courseId), { ...fields, updatedAt: serverTimestamp() });
+        courseSaved = true;
+        setCourses((prev) => prev.map((c) => (c.id === courseId ? { ...c, ...fields } : c)));
+        setSelectedCourse((current) => (current?.id === courseId ? { ...current, ...fields } : current));
+        setIsCourseModalOpen(false);
+        success('Curso atualizado');
+        return;
+      }
+
       const newCourse: Course = {
-        id: newCourseId,
-        title: courseTitle,
-        description: courseDesc,
+        id: courseId,
+        ...fields,
         teacherId,
         status: 'published',
-        visibility: courseVisibility,
-        coverImageUrl,
-        level: courseLevel,
+        visibility: 'all_my_students',
         modulesCount: 0,
         lessonsCount: 0,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
 
-      await setDoc(doc(db, 'courses', newCourseId), {
+      await setDoc(doc(db, 'courses', courseId), {
         ...newCourse,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -174,108 +230,127 @@ export const TeacherCoursesView: React.FC = () => {
         actorName: currentUser?.name || 'Professor',
         action: 'CREATE_COURSE',
         entityType: 'courses',
-        entityId: newCourseId,
+        entityId: courseId,
         metadata: { title: courseTitle },
         createdAt: new Date().toISOString(),
       });
 
       setCourses((prev) => [newCourse, ...prev]);
       setIsCourseModalOpen(false);
-      setCourseTitle('');
-      setCourseDesc('');
-      setCourseCoverImageUrl('');
-      setCourseCoverFile(null);
       selectCourse(newCourse);
       success('Curso criado com sucesso!', 'Agora você pode adicionar módulos e lições.');
     } catch (err) {
-      if (uploadedCover && !courseSaved) {
-        try {
-          await deleteObject(uploadedCover);
-        } catch (cleanupError) {
-          console.warn('Could not remove an unused course cover upload:', cleanupError);
-        }
-      }
-      error('Falha ao criar curso', String(err));
+      if (!courseSaved) await uploadedCover?.remove();
+      error('Não foi possível salvar o curso', errorText(err));
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleCreateModule = async (e: React.FormEvent) => {
+  const handleSaveModule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCourse) return;
     try {
       setIsSubmitting(true);
-      const newModId = `mod-${Date.now()}`;
-      const newMod: CourseModule = {
-        id: newModId,
-        courseId: selectedCourse.id,
-        title: moduleTitle,
-        description: moduleDesc,
-        order: modules.length + 1,
-        status: 'published',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-
-      await setDoc(doc(db, 'modules', newModId), {
-        ...newMod,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      setModules((prev) => [...prev, newMod]);
+      const fields = { title: moduleTitle, description: moduleDesc };
+      if (editingModule) {
+        await updateDoc(doc(db, 'modules', editingModule.id), { ...fields, updatedAt: serverTimestamp() });
+        setModules((prev) => prev.map((m) => (m.id === editingModule.id ? { ...m, ...fields } : m)));
+      } else {
+        const newMod: CourseModule = {
+          id: `mod-${Date.now()}`,
+          courseId: selectedCourse.id,
+          ...fields,
+          order: nextOrder(modules),
+          status: 'published',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        await setDoc(doc(db, 'modules', newMod.id), {
+          ...newMod,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        setModules((prev) => [...prev, newMod]);
+      }
       setIsModuleModalOpen(false);
-      setModuleTitle('');
-      setModuleDesc('');
-      success('Módulo adicionado!');
+      success(editingModule ? 'Módulo atualizado' : 'Módulo adicionado!');
     } catch (err) {
-      error('Erro ao adicionar módulo', String(err));
+      error('Não foi possível salvar o módulo', errorText(err));
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleCreateLesson = async (e: React.FormEvent) => {
+  const handleSaveLesson = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCourse || !targetModuleId) return;
     try {
       setIsSubmitting(true);
-      const newLessonId = `lesson-${Date.now()}`;
-      const newLesson: Lesson = {
-        id: newLessonId,
-        courseId: selectedCourse.id,
-        moduleId: targetModuleId,
-        teacherId,
+      const fields = {
         title: lessonTitle,
-        description: '',
         contentType: lessonContentType,
-        order: lessons.length + 1,
-        status: 'published',
-        visibility: 'all_my_students',
         estimatedDuration: Number(lessonDuration),
-        // O Firestore recusa campos undefined.
-        ...(lessonContentType === 'video' && { videoUrl: lessonVideoUrl }),
+        videoUrl: lessonContentType === 'video' ? lessonVideoUrl.trim() : '',
         contentText: lessonText,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
       };
-
-      await setDoc(doc(db, 'lessons', newLessonId), {
-        ...newLesson,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      setLessons((prev) => [...prev, newLesson]);
+      if (editingLesson) {
+        await updateDoc(doc(db, 'lessons', editingLesson.id), { ...fields, updatedAt: serverTimestamp() });
+        setLessons((prev) => prev.map((l) => (l.id === editingLesson.id ? { ...l, ...fields } : l)));
+      } else {
+        const newLesson: Lesson = {
+          id: `lesson-${Date.now()}`,
+          courseId: selectedCourse.id,
+          moduleId: targetModuleId,
+          teacherId,
+          description: '',
+          ...fields,
+          order: nextOrder(lessons),
+          status: 'published',
+          visibility: 'all_my_students',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        await setDoc(doc(db, 'lessons', newLesson.id), {
+          ...newLesson,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        setLessons((prev) => [...prev, newLesson]);
+      }
       setIsLessonModalOpen(false);
-      setLessonTitle('');
-      setLessonText('');
-      success('Aula publicada!');
+      success(editingLesson ? 'Aula atualizada' : 'Aula publicada!');
     } catch (err) {
-      error('Erro ao criar aula', String(err));
+      error('Não foi possível salvar a aula', errorText(err));
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const toggleLessonStatus = async (lesson: Lesson) => {
+    const status = lesson.status === 'published' ? 'draft' : 'published';
+    try {
+      await updateDoc(doc(db, 'lessons', lesson.id), { status, updatedAt: serverTimestamp() });
+      setLessons((prev) => prev.map((l) => (l.id === lesson.id ? { ...l, status } : l)));
+      success(status === 'published' ? 'Aula visível para os alunos' : 'Aula escondida dos alunos');
+    } catch (err) {
+      error('Não foi possível alterar a aula', errorText(err));
+    }
+  };
+
+  const handleDeleted = ({ collection: kind, id }: DeleteTarget) => {
+    if (kind === 'lessons') setLessons((prev) => prev.filter((l) => l.id !== id));
+    if (kind === 'modules') {
+      setModules((prev) => prev.filter((m) => m.id !== id));
+      setLessons((prev) => prev.filter((l) => l.moduleId !== id));
+    }
+    if (kind === 'courses') {
+      const rest = courses.filter((c) => c.id !== id);
+      setCourses(rest);
+      setModules([]);
+      setLessons([]);
+      if (rest[0]) void selectCourse(rest[0]);
+      else setSelectedCourse(null);
     }
   };
 
@@ -310,7 +385,7 @@ export const TeacherCoursesView: React.FC = () => {
         </div>
         <Button
           size="sm"
-          onClick={() => setIsCourseModalOpen(true)}
+          onClick={() => openCourse()}
           leftIcon={<Plus className="w-3.5 h-3.5" />}
         >
           Criar Novo Curso
@@ -380,11 +455,18 @@ export const TeacherCoursesView: React.FC = () => {
                   </Button>
                   <Button
                     size="sm"
-                    onClick={() => setIsModuleModalOpen(true)}
+                    onClick={() => openModule()}
                     leftIcon={<Plus className="w-3.5 h-3.5" />}
                   >
                     Novo Módulo
                   </Button>
+                  <ActionMenu label="Opções do curso" className="text-slate-500" actions={[
+                    { label: 'Editar curso', icon: Pencil, onClick: () => openCourse(selectedCourse) },
+                    { label: 'Excluir curso', icon: Trash2, danger: true, onClick: () => setDeleting({
+                      collection: 'courses', id: selectedCourse.id, name: selectedCourse.title,
+                      consequence: `Os ${modules.length} módulo(s) e ${lessons.length} aula(s) deste curso também serão apagados.`,
+                    }) },
+                  ]} />
                 </div>
               </div>
 
@@ -402,17 +484,23 @@ export const TeacherCoursesView: React.FC = () => {
                             <h3 className="text-xs font-bold text-slate-900">{m.title}</h3>
                             <span className="text-[10px] text-slate-400">({moduleLessons.length} aulas)</span>
                           </div>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setTargetModuleId(m.id);
-                              setIsLessonModalOpen(true);
-                            }}
-                            leftIcon={<Plus className="w-3.5 h-3.5 text-blue-600" />}
-                          >
-                            Adicionar Aula
-                          </Button>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openLesson(m.id)}
+                              leftIcon={<Plus className="w-3.5 h-3.5 text-blue-600" />}
+                            >
+                              Adicionar Aula
+                            </Button>
+                            <ActionMenu label="Opções do módulo" className="text-slate-500" actions={[
+                              { label: 'Editar módulo', icon: Pencil, onClick: () => openModule(m) },
+                              { label: 'Excluir módulo', icon: Trash2, danger: true, onClick: () => setDeleting({
+                                collection: 'modules', id: m.id, name: m.title,
+                                consequence: `As ${moduleLessons.length} aula(s) deste módulo também serão apagadas.`,
+                              }) },
+                            ]} />
+                          </div>
                         </div>
 
                         {/* Lessons in this Module */}
@@ -436,13 +524,23 @@ export const TeacherCoursesView: React.FC = () => {
                                         <Clock className="w-3 h-3" /> {l.estimatedDuration} min
                                       </span>
                                       <span>•</span>
-                                      <span className="capitalize">{l.contentType}</span>
+                                      <span>{l.contentType === 'video' ? 'Vídeo' : 'Texto'}</span>
                                     </div>
                                   </div>
                                 </div>
-                                <Badge variant="slate" size="sm">
-                                  {l.status === 'published' ? 'Disponível' : 'Oculta'}
-                                </Badge>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <Badge variant={l.status === 'published' ? 'slate' : 'amber'} size="sm">
+                                    {l.status === 'published' ? 'Disponível' : 'Oculta'}
+                                  </Badge>
+                                  <ActionMenu label="Opções da aula" className="text-slate-500" actions={[
+                                    { label: 'Editar aula', icon: Pencil, onClick: () => openLesson(m.id, l) },
+                                    { label: l.status === 'published' ? 'Esconder dos alunos' : 'Mostrar aos alunos',
+                                      icon: l.status === 'published' ? EyeOff : Eye, onClick: () => void toggleLessonStatus(l) },
+                                    { label: 'Excluir aula', icon: Trash2, danger: true, onClick: () => setDeleting({
+                                      collection: 'lessons', id: l.id, name: l.title, consequence: 'A aula some para todos os alunos.',
+                                    }) },
+                                  ]} />
+                                </div>
                               </div>
                             ))
                           ) : (
@@ -469,14 +567,16 @@ export const TeacherCoursesView: React.FC = () => {
         </div>
       </div>
 
+      <ConfirmDelete target={deleting} onClose={() => setDeleting(null)} onDeleted={handleDeleted} />
+
       {/* Modal: New Course */}
       <Modal
         isOpen={isCourseModalOpen}
         onClose={() => setIsCourseModalOpen(false)}
-        title="Criar Novo Curso de Inglês"
-        description="Defina os metadados do curso e seu nível de proficiência alvo."
+        title={editingCourse ? 'Editar curso' : 'Criar novo curso'}
+        description="Título, capa, descrição e nível que os alunos vão ver."
       >
-        <form onSubmit={handleCreateCourse} className="space-y-4 text-xs">
+        <form onSubmit={handleSaveCourse} className="space-y-4 text-xs">
           <Input
             label="Título do Curso"
             placeholder="Ex: Advanced Fluency & Public Speaking"
@@ -523,10 +623,7 @@ export const TeacherCoursesView: React.FC = () => {
               onChange={(e) => setCourseLevel(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              <option value="A1 - A2 Elementary">A1 - A2 Elementary</option>
-              <option value="B1 - B2 Intermediate">B1 - B2 Intermediate</option>
-              <option value="C1 - C2 Advanced / Mastery">C1 - C2 Advanced / Mastery</option>
-              <option value="Business & Executive">Business & Executive</option>
+              {LEVELS.map((level) => <option key={level} value={level}>{level}</option>)}
             </select>
           </div>
 
@@ -545,10 +642,10 @@ export const TeacherCoursesView: React.FC = () => {
       <Modal
         isOpen={isModuleModalOpen}
         onClose={() => setIsModuleModalOpen(false)}
-        title="Adicionar Módulo"
+        title={editingModule ? 'Editar módulo' : 'Adicionar módulo'}
         description="Organize suas aulas em etapas pedagógicas estruturadas."
       >
-        <form onSubmit={handleCreateModule} className="space-y-4 text-xs">
+        <form onSubmit={handleSaveModule} className="space-y-4 text-xs">
           <Input
             label="Título do Módulo"
             placeholder="Ex: Módulo 3: Presentation Skills & Storytelling"
@@ -568,7 +665,7 @@ export const TeacherCoursesView: React.FC = () => {
               Cancelar
             </Button>
             <Button type="submit" isLoading={isSubmitting}>
-              Criar Módulo
+              Salvar módulo
             </Button>
           </div>
         </form>
@@ -578,10 +675,10 @@ export const TeacherCoursesView: React.FC = () => {
       <Modal
         isOpen={isLessonModalOpen}
         onClose={() => setIsLessonModalOpen(false)}
-        title="Adicionar Nova Aula"
+        title={editingLesson ? 'Editar aula' : 'Adicionar aula'}
         description="Publique uma videoaula gravada ou conteúdo em texto com exercícios."
       >
-        <form onSubmit={handleCreateLesson} className="space-y-4 text-xs">
+        <form onSubmit={handleSaveLesson} className="space-y-4 text-xs">
           <Input
             label="Título da Aula"
             placeholder="Ex: 3.1 The Hook: Grabbing Attention from the First Slide"
@@ -616,13 +713,24 @@ export const TeacherCoursesView: React.FC = () => {
           </div>
 
           {lessonContentType === 'video' ? (
-            <div className="space-y-1.5">
+            <div className="space-y-3">
+              {videoLibrary.length > 0 && (
+                <div>
+                  <label htmlFor="lesson-library" className="block text-xs font-semibold text-slate-700 mb-1">Usar um vídeo da minha biblioteca</label>
+                  <select id="lesson-library" className="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                    value={videoLibrary.find((m) => m.downloadUrl === lessonVideoUrl)?.id || ''}
+                    onChange={(e) => setLessonVideoUrl(videoLibrary.find((m) => m.id === e.target.value)?.downloadUrl || '')}>
+                    <option value="">Escolher vídeo...</option>
+                    {videoLibrary.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
+                  </select>
+                </div>
+              )}
               <Input
                 label="URL do Vídeo (YouTube, Vimeo ou MP4 direto)"
                 value={lessonVideoUrl}
                 onChange={(e) => setLessonVideoUrl(e.target.value)}
                 placeholder="https://www.youtube.com/watch?v=... ou https://.../video.mp4"
-                helperText="Suporta links do YouTube, Vimeo e vídeos MP4/WebM diretos."
+                helperText="Suporta links do YouTube, Vimeo e vídeos MP4/WebM diretos. Para enviar do computador, use o menu Vídeos e gravação."
                 required
               />
             </div>
@@ -645,7 +753,7 @@ export const TeacherCoursesView: React.FC = () => {
               Cancelar
             </Button>
             <Button type="submit" isLoading={isSubmitting}>
-              Publicar Aula
+              {editingLesson ? 'Salvar aula' : 'Publicar aula'}
             </Button>
           </div>
         </form>

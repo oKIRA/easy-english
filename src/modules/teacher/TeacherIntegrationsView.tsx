@@ -12,6 +12,7 @@ import { Badge } from '../../shared/design-system/Badge';
 import { Modal } from '../../shared/design-system/Modal';
 import { Input } from '../../shared/design-system/Input';
 import { useToast } from '../../shared/design-system/Toast';
+import { TeacherProfileCard } from './TeacherProfileCard';
 
 export const TeacherIntegrationsView: React.FC = () => {
   const { currentUser } = useAuth();
@@ -136,9 +137,9 @@ export const TeacherIntegrationsView: React.FC = () => {
   return (
     <div className="space-y-6 text-left">
       <div>
-        <h1 className="text-xl font-bold tracking-tight text-slate-900">Integrações de agenda e videoconferência</h1>
+        <h1 className="text-xl font-bold tracking-tight text-slate-900">Configurações</h1>
         <p className="mt-1 text-xs text-slate-500">
-          Conecte sua conta Google para sincronizar a agenda e enviar e-mails. A sala Zoom é opcional.
+          Edite sua apresentação e conecte sua conta Google para sincronizar a agenda e enviar e-mails. A sala Zoom é opcional.
         </p>
       </div>
 
@@ -222,6 +223,8 @@ export const TeacherIntegrationsView: React.FC = () => {
           </div>
         </Card>
       </div>
+
+      {teacherId && <TeacherProfileCard teacherId={teacherId} />}
 
       <Modal isOpen={isZoomModalOpen} onClose={() => setIsZoomModalOpen(false)}
         title="Configurar sala Zoom" description="Informe o link da sua sala pessoal ou de uma reunião recorrente.">
