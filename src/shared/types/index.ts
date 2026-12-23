@@ -276,8 +276,14 @@ export interface AuditLog {
 
 /** Escolhida pelo aluno; o professor também vê. */
 export interface DashboardAppearance {
+  /** Cor da capa. */
   color?: string;
+  /** Cor da barra de progresso e das marcações. */
+  accent?: string;
   emoji?: string;
+  coverUrl?: string;
+  /** Imagem no lugar do emoji. */
+  iconUrl?: string;
 }
 
 export interface DashboardItem {

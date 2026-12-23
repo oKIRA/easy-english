@@ -297,6 +297,7 @@ const fileCleaner = (collection) => onDocumentDeleted(
 );
 export const onMediaDeleted = fileCleaner('mediaAssets');
 export const onCourseDeleted = fileCleaner('courses');
+export const onProgressDeleted = fileCleaner('studentProgress');
 
 export const onZoomRoomSaved = onDocumentWritten(
   { document: 'integrationConnections/{id}', database: DATABASE, timeoutSeconds: 300, ...withGoogle },

@@ -106,6 +106,13 @@ test('dashboard: professor do aluno monta, aluno só marca o que fez', async () 
   assert.deepEqual((await getDoc(doc(as('a'), 'studentProgress/a'))).data().done, progress.done);
   await assertFails(look({ color: 'x'.repeat(21) }));
   await assertFails(look({ url: 'x' }));
+  const image = (uid, slot) => `https://firebasestorage.googleapis.com/v0/b/project-0b7fa24f-789e-42eb-980.firebasestorage.app/o/dashboard-images%2F${uid}%2F${slot}?alt=media&token=1-2`;
+  await assertSucceeds(look({ color: '#12aBcF', accent: '#000000', coverUrl: image('a', 'cover'), iconUrl: image('a', 'icon') }));
+  await assertSucceeds(look({ coverUrl: '', iconUrl: '' }));
+  await assertFails(look({ color: '#12' }));
+  await assertFails(look({ accent: 'url(x)' }));
+  await assertFails(look({ coverUrl: image('x', 'cover') }));
+  await assertFails(look({ coverUrl: 'https://rastreador.com/x.png' }));
   await env.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), 'users/n'), { role: 'student', activeTeacherId: 't' }));
   await assertSucceeds(setDoc(doc(as('n'), 'studentProgress/n'), { studentId: 'n', appearance: { color: 'pink' } }, { merge: true }));
   await assertFails(setDoc(doc(as('x'), 'studentProgress/a'), progress));

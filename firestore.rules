@@ -230,12 +230,26 @@ service cloud.firestore {
     }
 
     function validAppearance(appearance) {
-      return appearance.keys().hasOnly(["color", "emoji"])
-        && appearance.get("color", "") is string && appearance.get("color", "").size() <= 20
-        && appearance.get("emoji", "") is string && appearance.get("emoji", "").size() <= 20;
+      return appearance.keys().hasOnly(["color", "accent", "emoji", "coverUrl", "iconUrl"])
+        && validColor(appearance.get("color", "")) && validColor(appearance.get("accent", ""))
+        && appearance.get("emoji", "") is string && appearance.get("emoji", "").size() <= 20
+        && ownDashboardImage(appearance.get("coverUrl", ""), "cover")
+        && ownDashboardImage(appearance.get("iconUrl", ""), "icon");
     }
 
-    // Marcações de "já fiz" e a aparência (cor e emoji) do dashboard: o que o aluno grava diretamente.
+    // Cor livre (#RRGGBB) ou o nome curto usado na primeira versão.
+    function validColor(color) {
+      return color is string && color.matches("^([a-z]{0,20}|#[0-9a-fA-F]{6})$");
+    }
+
+    // Só a imagem que o próprio aluno enviou: um link de fora poderia rastrear quem abre o dashboard.
+    function ownDashboardImage(url, slot) {
+      return url == "" || (url is string && url.size() <= 500 && url.matches(
+        "^https://firebasestorage[.]googleapis[.]com/v0/b/project-0b7fa24f-789e-42eb-980[.]firebasestorage[.]app/o/dashboard-images%2F"
+        + request.auth.uid + "%2F" + slot + "[?].*$"));
+    }
+
+    // Marcações de "já fiz" e a aparência do dashboard: o que o aluno grava diretamente.
     match /studentProgress/{studentId} {
       allow read: if isSelf(studentId) || teachesStudent(studentId);
       allow create, update: if isSelf(studentId) && activeAccount()

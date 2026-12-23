@@ -29,6 +29,7 @@ export function useStudentProgress(studentId: string) {
     updatedAt: serverTimestamp(),
   }, { merge: true });
 
+  /** Grava só o que mudou. */
   const saveAppearance = (next: DashboardAppearance) => setDoc(doc(db, 'studentProgress', studentId), {
     studentId, appearance: next, updatedAt: serverTimestamp(),
   }, { merge: true });

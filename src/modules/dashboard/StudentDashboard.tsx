@@ -152,7 +152,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ studentId, s
           <p className="mt-4 whitespace-pre-wrap rounded-lg bg-blue-50 p-3 text-sm text-blue-950">{message}</p>
         )}
         {progressError && <p className="mt-3 text-xs text-rose-700">Não foi possível carregar as marcações: {progressError}</p>}
-        {mode === 'student' && <AppearancePicker appearance={appearance} onChange={saveAppearance} />}
+        {mode === 'student' && <AppearancePicker studentId={studentId} appearance={appearance} onSave={saveAppearance} />}
       </Card>
 
       {mode === 'teacher' && (
@@ -196,7 +196,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ studentId, s
                   <label className={`flex min-w-0 items-center gap-3 text-xs ${mode === 'student' ? 'cursor-pointer' : ''}`}>
                     <input type="checkbox" checked={Boolean(doneAt)} disabled={mode !== 'student'}
                       onChange={(event) => void handleToggle(entry.key, event.target.checked)}
-                      className="h-4 w-4 shrink-0 accent-emerald-600" />
+                      className="h-4 w-4 shrink-0" style={{ accentColor: accentOf(appearance) }} />
                     <span className={doneAt ? 'text-slate-400 line-through' : 'font-semibold text-slate-900'}>{entry.title}</span>
                   </label>
                   <div className="flex shrink-0 items-center gap-2">

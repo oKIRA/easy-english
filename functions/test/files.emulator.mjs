@@ -2,7 +2,7 @@ import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { deleteObject, ref, uploadBytes } from 'firebase/storage';
+import { deleteObject, getBytes, ref, uploadBytes } from 'firebase/storage';
 import { removeFile } from '../src/files.js';
 
 let env;
@@ -30,6 +30,19 @@ test('só quem recebeu a autorização de professor envia, e só para a própria
   await assertFails(send(as('t', { uploadUntil: Date.now() - 1 }), 'media/t/v.mp4', 'video/mp4'));
 });
 
+test('aluno envia só a própria capa e o próprio ícone', async () => {
+  const student = as('a');
+  await assertSucceeds(send(student, 'dashboard-images/a/cover', 'image/jpeg'));
+  await assertSucceeds(send(student, 'dashboard-images/a/icon', 'image/png'));
+  await assertSucceeds(getBytes(ref(student, 'dashboard-images/a/cover')));
+  await assertFails(getBytes(ref(as('b'), 'dashboard-images/a/cover')));
+  await assertFails(send(as('b'), 'dashboard-images/a/cover', 'image/jpeg'));
+  await assertFails(send(student, 'dashboard-images/a/outra', 'image/jpeg'));
+  await assertFails(send(student, 'dashboard-images/a/cover', 'text/html'));
+  await assertFails(send(student, 'dashboard-images/a/cover', 'image/jpeg', 4 * 1024 * 1024));
+  await assertSucceeds(deleteObject(ref(student, 'dashboard-images/a/cover')));
+});
+
 test('excluir o registro apaga só o arquivo dele', async () => {
   const removed = [];
   const bucket = {
@@ -40,5 +53,6 @@ test('excluir o registro apaga só o arquivo dele', async () => {
   await removeFile(bucket, 'courses', 'c1', { teacherId: 't' });
   await removeFile(bucket, 'lessons', 'l1', { teacherId: 't' });
   await removeFile(bucket, 'courses', 'c1', {});
-  assert.deepEqual(removed, ['media/t/m1', 'media/t/m1.', 'course-covers/t/c1', 'course-covers/t/c1.']);
+  await removeFile(bucket, 'studentProgress', 'a', { studentId: 'a' });
+  assert.deepEqual(removed, ['media/t/m1', 'media/t/m1.', 'course-covers/t/c1', 'course-covers/t/c1.', 'dashboard-images/a/']);
 });

@@ -28,6 +28,16 @@ service firebase.storage {
             && request.resource.contentType.matches('image/(png|jpeg|webp|gif)')));
     }
 
+    // Capa e ícone do dashboard: no máximo dois arquivos por aluno. Os outros abrem pelo link gravado no dashboard.
+    match /dashboard-images/{studentId}/{slot} {
+      allow read: if isSignedIn() && request.auth.uid == studentId;
+      allow write: if isSignedIn() && request.auth.uid == studentId
+        && slot in ['cover', 'icon']
+        && (request.resource == null
+          || (request.resource.size <= 3 * 1024 * 1024
+            && request.resource.contentType.matches('image/(png|jpeg)')));
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }
