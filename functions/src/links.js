@@ -3,7 +3,9 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { AgendaError } from './scheduling.js';
 
 const isActive = (user) => Boolean(user) && !['suspended', 'inactive'].includes(user.status);
-const canTeach = (user) => isActive(user) && (user.role === 'teacher' || user.role === 'admin');
+// Mesma regra de src/shared/roles.ts: o administrador também é professor (padrão) ou aluno.
+const isStudent = (user) => user?.role === 'student' || (user?.role === 'admin' && user.adminProfile === 'student');
+const canTeach = (user) => isActive(user) && ['teacher', 'admin'].includes(user.role) && !isStudent(user);
 const cleanEmail = (email) => String(email || '').trim().toLowerCase();
 
 // Um pedido por par aluno-professor. A chave é o e-mail para o professor poder convidar quem ainda não tem conta.
@@ -16,8 +18,9 @@ export async function listTeachers(db) {
   ]);
   const byId = new Map(profiles.docs.map((d) => [d.id, d.data()]));
   return users.docs
-    // Administrador só aparece se também tiver perfil de professor.
-    .filter((d) => canTeach(d.data()) && (d.data().role === 'teacher' || byId.has(d.id))
+    // Administrador só aparece se for professor administrador ou já tiver perfil de professor.
+    .filter((d) => canTeach(d.data())
+      && (d.data().role === 'teacher' || d.data().adminProfile === 'teacher' || byId.has(d.id))
       && byId.get(d.id)?.isAcceptingStudents !== false)
     .map((d) => ({
       id: d.id, name: d.data().name || 'Professor', photoURL: d.data().photoURL || null,
@@ -60,7 +63,7 @@ export async function requestTeacher(db, { studentId, teacherId, message }) {
     db.doc(`users/${studentId}`).get(), db.doc(`users/${teacherId}`).get(), db.doc(`teacherProfiles/${teacherId}`).get(),
   ]);
   const student = studentSnap.data();
-  if (student?.role !== 'student') throw new AgendaError('permission-denied', 'Recurso exclusivo de alunos.');
+  if (!isStudent(student)) throw new AgendaError('permission-denied', 'Recurso exclusivo de alunos.');
   if (!canTeach(teacherSnap.data()) || profile.data()?.isAcceptingStudents === false) {
     throw new AgendaError('failed-precondition', 'Este professor não está aceitando alunos.');
   }
@@ -81,7 +84,7 @@ export async function inviteStudent(db, { teacherId, email: rawEmail, message })
   ]);
   if (!canTeach(teacherSnap.data())) throw new AgendaError('permission-denied', 'Recurso exclusivo de professores.');
   const found = users.docs[0];
-  if (found && found.data().role !== 'student') {
+  if (found && !isStudent(found.data())) {
     throw new AgendaError('failed-precondition', 'Este e-mail não pertence a uma conta de aluno.');
   }
   if (found?.data().activeTeacherId === teacherId) throw new AgendaError('already-exists', 'Este aluno já é seu.');
@@ -101,7 +104,7 @@ export async function respondLink(db, { uid, id, action }) {
     const request = snap.data();
     const actor = actorSnap.data();
     const side = !request ? null : request.teacherId === uid ? 'teacher'
-      : actor?.role === 'student' && cleanEmail(actor.email) === request.studentEmail ? 'student' : null;
+      : isStudent(actor) && cleanEmail(actor.email) === request.studentEmail ? 'student' : null;
     const allowed = request && (actor?.role === 'admin'
       || (side && (action === 'cancel' ? side === request.initiatedBy : side !== request.initiatedBy)));
     if (!allowed) throw new AgendaError('permission-denied', 'Você não pode responder a este pedido.');
@@ -118,7 +121,7 @@ export async function respondLink(db, { uid, id, action }) {
       tx.get(db.doc(`users/${request.teacherId}`)),
     ]);
     const student = students.docs[0];
-    if (!student || student.data().role !== 'student' || !isActive(student.data())) {
+    if (!student || !isStudent(student.data()) || !isActive(student.data())) {
       throw new AgendaError('failed-precondition', 'O aluno ainda não criou a conta ou ela está suspensa.');
     }
     if (!canTeach(teacherSnap.data())) throw new AgendaError('failed-precondition', 'Este professor não está mais disponível.');

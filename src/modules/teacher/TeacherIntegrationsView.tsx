@@ -124,7 +124,7 @@ export const TeacherIntegrationsView: React.FC = () => {
       }, { merge: true });
       setZoomConnected(Boolean(normalizedMeetingUrl));
       setIsZoomModalOpen(false);
-      success('Sala Zoom salva', 'O link ficará disponível nas novas reservas e a abertura pelo aplicativo está configurada.');
+      success('Sala Zoom salva', 'O link vale para as novas aulas e, em instantes, substitui o das aulas futuras já marcadas. Os alunos dessas aulas são avisados por e-mail.');
     } catch (saveError) {
       console.error('Failed to save Zoom room:', saveError);
       error('Não foi possível salvar a sala Zoom', String(saveError));
@@ -170,7 +170,7 @@ export const TeacherIntegrationsView: React.FC = () => {
               </div>
             </dl>
             <p className="mt-4 text-[11px] leading-relaxed text-slate-500">
-              O professor configura sua sala pessoal. A plataforma não cria reuniões Zoom automaticamente; o botão de aula tentará abrir o aplicativo e oferece o link web como alternativa.
+              Com a sala configurada, as aulas usam o link do Zoom no lugar do Google Meet, inclusive as futuras já marcadas. A plataforma não cria reuniões Zoom automaticamente; o botão de aula tentará abrir o aplicativo e oferece o link web como alternativa.
             </p>
           </div>
           <Button className="mt-4 w-full" variant="outline" onClick={() => setIsZoomModalOpen(true)}

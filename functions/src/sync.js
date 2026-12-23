@@ -1,4 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
+import { openBookingsQuery } from './scheduling.js';
 
 /** Qual aviso uma alteração da reserva exige; null evita que as gravações da própria sincronização a reiniciem. */
 export function changeKind(before, after) {
@@ -13,7 +14,9 @@ export const pendingKind = (booking) => {
   return booking.rescheduledAt ? 'rescheduled' : 'created';
 };
 
-const TITLES = { created: 'Aula confirmada', rescheduled: 'Aula remarcada', cancelled: 'Aula cancelada' };
+const TITLES = {
+  created: 'Aula confirmada', rescheduled: 'Aula remarcada', cancelled: 'Aula cancelada', room: 'Novo link da aula',
+};
 
 export function buildMessage(kind, role, booking, teacher, student) {
   const timeZone = booking.timezone || 'America/Sao_Paulo';
@@ -28,7 +31,8 @@ export function buildMessage(kind, role, booking, teacher, student) {
     text: [
       `Olá, ${me.name || ''}!`, '',
       { created: 'Sua aula de inglês foi agendada.', rescheduled: 'Sua aula de inglês mudou de horário.',
-        cancelled: 'Esta aula de inglês foi cancelada.' }[kind],
+        cancelled: 'Esta aula de inglês foi cancelada.',
+        room: 'O link da sua aula de inglês mudou. Use o link abaixo e desconsidere o anterior.' }[kind],
       '', `Data: ${day}`, `Horário: ${time(booking.startAt)} às ${time(booking.endAt)} (${timeZone})`, other,
       ...(kind !== 'cancelled' && room ? [`Link da aula: ${room}`] : []),
       '', 'Easy English',
@@ -40,8 +44,9 @@ export function buildMessage(kind, role, booking, teacher, student) {
  * Leva a reserva ao Google Agenda e envia os e-mails.
  * google = { getToken(teacherId) -> token|null, getMailToken(teacherId) -> token|null, saveEvent, deleteEvent, sendEmail }
  * O e-mail pode sair por outra conta (getMailToken) quando o professor não conectou o Google.
+ * noticeId identifica o aviso: o mesmo aviso nunca é enviado duas vezes.
  */
-export async function syncBooking(db, booking, kind, google) {
+export async function syncBooking(db, booking, kind, google, noticeId = kind) {
   const ref = db.doc(`bookings/${booking.id}`);
   const token = await google.getToken(booking.teacherId);
   const mailToken = token || await google.getMailToken?.(booking.teacherId);
@@ -65,7 +70,7 @@ export async function syncBooking(db, booking, kind, google) {
     } else {
       const event = await google.saveEvent(token, booking, teacher, student);
       result.googleCalendarEventId = event.id;
-      result.meetUrl = event.hangoutLink || booking.meetUrl || null;
+      result.meetUrl = booking.zoomJoinUrl ? null : event.hangoutLink || booking.meetUrl || null;
       current = { ...booking, meetUrl: result.meetUrl };
     }
   } catch (error) {
@@ -73,9 +78,11 @@ export async function syncBooking(db, booking, kind, google) {
     result.calendarSyncStatus = 'failed';
   }
 
-  await Promise.all(['teacher', 'student'].map(async (role) => {
+  // Foi o próprio professor quem trocou a sala; só o aluno precisa saber.
+  const recipients = kind === 'room' ? ['student'] : ['teacher', 'student'];
+  await Promise.all(recipients.map(async (role) => {
     // create() falha se este aviso já foi enviado: gatilhos podem disparar mais de uma vez.
-    const delivery = db.doc(`emailDeliveries/${booking.id}-${kind}-${new Date(booking.startAt).getTime()}-${role}`);
+    const delivery = db.doc(`emailDeliveries/${booking.id}-${noticeId}-${new Date(booking.startAt).getTime()}-${role}`);
     try {
       await delivery.create({ createdAt: FieldValue.serverTimestamp() });
     } catch (error) {
@@ -93,4 +100,38 @@ export async function syncBooking(db, booking, kind, google) {
 
   await ref.update(result);
   return result;
+}
+
+/** Leva a sala Zoom recém-salva às aulas futuras já marcadas, que podem ter link do Meet ou de outra sala. */
+export async function applyZoomRoom(db, connection, google, eventId) {
+  if (connection?.provider !== 'zoom' || connection.status !== 'connected' || !connection.meetingUrl) return 0;
+  const room = {
+    zoomMeetingId: connection.externalAccountId || null,
+    zoomJoinUrl: connection.meetingUrl,
+    zoomStartUrl: connection.zoomStartUrl || null,
+    meetUrl: null,
+  };
+  const open = await openBookingsQuery(db, connection.userId).get();
+  let updated = 0;
+  for (const { ref } of open.docs) {
+    const change = await db.runTransaction(async (tx) => {
+      const booking = (await tx.get(ref)).data();
+      const isOpen = booking?.status === 'confirmed' || booking?.status === 'pending';
+      if (!isOpen || new Date(booking.endAt) <= new Date()
+        || Object.keys(room).every((key) => (booking[key] ?? null) === room[key])) return null;
+      tx.update(ref, { ...room, updatedAt: FieldValue.serverTimestamp() });
+      return { booking: { ...booking, ...room, id: ref.id }, newLink: booking.zoomJoinUrl !== room.zoomJoinUrl };
+    });
+    if (!change) continue;
+    updated += 1;
+    // Trocar só a senha ou o ID não muda o link do aluno.
+    if (!change.newLink) continue;
+    try {
+      await syncBooking(db, change.booking, 'room', google, `room-${eventId}`);
+    } catch (error) {
+      console.error('Zoom room sync failed', ref.id, error.message);
+      await ref.update({ calendarSyncStatus: 'failed', emailStatus: 'failed' });
+    }
+  }
+  return updated;
 }

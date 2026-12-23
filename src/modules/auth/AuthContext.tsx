@@ -12,6 +12,7 @@ import {
 } from 'firebase/auth';
 import { collection, doc, getDoc, getDocs, query, setDoc, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { auth, db } from '../../infrastructure/firebase/firebase';
+import { roleOptionOf } from '../../shared/roles';
 import { User, UserRole } from '../../shared/types';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'luan.c.oliveira11@gmail.com';
@@ -28,7 +29,9 @@ interface AuthContextType {
   firebaseUser: FirebaseUser | null;
   isLoading: boolean;
   authError: string | null;
+  /** Papel que define as telas: o aluno administrador usa as de aluno, e isAdmin libera as administrativas. */
   activeRole: UserRole;
+  isAdmin: boolean;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   createAccountWithEmail: (name: string, email: string, password: string) => Promise<void>;
@@ -260,7 +263,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         firebaseUser,
         isLoading,
         authError,
-        activeRole: currentUser?.role || 'student',
+        activeRole: !currentUser || roleOptionOf(currentUser) === 'admin_student' ? 'student' : currentUser.role,
+        isAdmin: currentUser?.role === 'admin',
         signInWithGoogle,
         signInWithEmail,
         createAccountWithEmail,

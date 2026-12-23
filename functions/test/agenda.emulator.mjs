@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { bookLesson, cancelLesson, listOpenSlots, rescheduleLesson } from '../src/scheduling.js';
-import { changeKind, syncBooking } from '../src/sync.js';
-import { buildMime, eventIdFor, toAgendaEvent } from '../src/google.js';
+import { applyZoomRoom, changeKind, syncBooking } from '../src/sync.js';
+import { buildMime, eventIdFor, saveEvent, toAgendaEvent } from '../src/google.js';
 
 // Banco próprio: rules.emulator.mjs roda em paralelo e limpa o dele.
 const db = getFirestore(initializeApp({ projectId: 'demo-agenda' }));
@@ -98,6 +98,57 @@ test('sincronização envia um e-mail a cada um, sem repetir, e registra falhas'
   assert.equal(other, null);
   const viaSchool = await syncBooking(db, { ...booking, startAt: at(90) }, 'created', { ...google, getToken: async () => null, getMailToken: async () => 'escola' });
   assert.deepEqual([viaSchool.calendarSyncStatus, viaSchool.emailStatus, sent.length], ['not_connected', 'sent', 2]);
+});
+
+test('sala Zoom salva depois troca o Meet das aulas futuras e avisa só o aluno, uma vez', async () => {
+  const booking = await bookLesson(db, { studentId: 'a', slotId: 's1' }, free);
+  await db.doc('bookings/past').set({ ...booking, id: 'past', startAt: at(-3), endAt: at(-2), meetUrl: 'https://meet.google.com/old' });
+  await db.doc('bookings/gone').set({ ...booking, id: 'gone', status: 'cancelled' });
+  await db.doc('bookings/other').set({ ...booking, id: 'other', teacherId: 'other' });
+  await db.doc(`bookings/${booking.id}`).update({ meetUrl: 'https://meet.google.com/abc' });
+  const sent = [];
+  const events = [];
+  const google = {
+    getToken: async () => 'tok', saveEvent: async (_t, b) => { events.push(b); return { id: 'ev', hangoutLink: 'https://meet.google.com/abc' }; },
+    sendEmail: async (_t, message) => { sent.push(message); },
+  };
+  const room = { userId: 't', provider: 'zoom', status: 'connected', meetingUrl: 'https://zoom.us/j/1', externalAccountId: '1', zoomStartUrl: 'zoommtg://1' };
+  assert.equal(await applyZoomRoom(db, { ...room, provider: 'google_calendar' }, google, 'e0'), 0);
+  assert.equal(await applyZoomRoom(db, undefined, google, 'e0'), 0);
+  assert.equal(await applyZoomRoom(db, room, google, 'e1'), 1);
+  assert.equal(await applyZoomRoom(db, room, google, 'e1'), 0);
+  const saved = await read(`bookings/${booking.id}`);
+  assert.deepEqual([saved.zoomJoinUrl, saved.meetUrl, saved.calendarSyncStatus], ['https://zoom.us/j/1', null, 'synced']);
+  assert.equal(changeKind(booking, saved), null);
+  assert.deepEqual([events.length, sent.map((m) => m.to)], [1, ['a@example.com']]);
+  assert.match(sent[0].text, /https:\/\/zoom\.us\/j\/1/);
+  assert.equal((await read('bookings/past')).meetUrl, 'https://meet.google.com/old');
+  assert.equal((await read('bookings/gone')).zoomJoinUrl, null);
+  assert.equal((await read('bookings/other')).zoomJoinUrl, null);
+  // Mudar só o ID não avisa ninguém; trocar o link avisa de novo.
+  assert.equal(await applyZoomRoom(db, { ...room, externalAccountId: '2' }, google, 'e2'), 1);
+  assert.equal(sent.length, 1);
+  await applyZoomRoom(db, { ...room, meetingUrl: 'https://zoom.us/j/3' }, google, 'e3');
+  assert.equal(sent.length, 2);
+});
+
+test('evento com Zoom leva o link no local e fica sem Meet', async () => {
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => { calls.push({ url: String(url), method: options.method, body: JSON.parse(options.body) }); return new Response('{"id":"ev"}'); };
+  try {
+    const base = { id: 'b1', startAt: at(1), endAt: at(2), timezone: 'America/Sao_Paulo' };
+    await saveEvent('tok', { ...base, zoomJoinUrl: 'https://zoom.us/j/1' }, {}, {});
+    await saveEvent('tok', { ...base, zoomJoinUrl: 'https://zoom.us/j/1', googleCalendarEventId: 'ev' }, {}, {});
+    await saveEvent('tok', base, {}, {});
+    await saveEvent('tok', { ...base, googleCalendarEventId: 'ev' }, {}, {});
+  } finally { globalThis.fetch = realFetch; }
+  const [create, update, meet, meetUpdate] = calls;
+  assert.deepEqual([create.method, create.body.location, create.body.conferenceData], ['POST', 'https://zoom.us/j/1', undefined]);
+  assert.deepEqual([update.method, update.body.location, update.body.conferenceData], ['PATCH', 'https://zoom.us/j/1', null]);
+  assert.match(update.url, /conferenceDataVersion=1/);
+  assert.equal(meet.body.conferenceData.createRequest.conferenceSolutionKey.type, 'hangoutsMeet');
+  assert.ok(!('conferenceData' in meetUpdate.body));
 });
 
 test('formatos do Google', () => {

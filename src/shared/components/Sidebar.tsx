@@ -19,6 +19,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAuth } from '../../modules/auth/AuthContext';
+import { ROLE_LABELS, roleOptionOf } from '../roles';
 import { Badge } from '../design-system/Badge';
 
 export interface SidebarProps {
@@ -38,7 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isCollapsed = false,
   onToggleCollapse,
 }) => {
-  const { currentUser, activeRole, signOut } = useAuth();
+  const { currentUser, activeRole, isAdmin, signOut } = useAuth();
 
   // Navigation Items per Role
   const studentNav = [
@@ -74,17 +75,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'settings', label: 'Configurações', icon: <Settings className="w-4 h-4" /> },
   ];
 
-  const adminItems = [
-    ...teacherNav,
-    ...adminNav.filter((item) => !teacherNav.some((teacherItem) => teacherItem.id === item.id)),
-  ];
-  const navItems = activeRole === 'admin' ? adminItems : activeRole === 'teacher' ? teacherNav : studentNav;
+  const profileNav = activeRole === 'student' ? studentNav : teacherNav;
+  const navItems = isAdmin
+    ? [...profileNav, ...adminNav.filter((item) => !profileNav.some((profileItem) => profileItem.id === item.id))]
+    : profileNav;
 
-  const roleLabels = {
-    admin: 'Administração',
-    teacher: 'Professor Mentor',
-    student: 'Estudante',
-  };
+  const roleLabel = isAdmin && currentUser ? ROLE_LABELS[roleOptionOf(currentUser)]
+    : activeRole === 'teacher' ? 'Professor Mentor' : 'Estudante';
 
   return (
     <>
@@ -182,7 +179,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {currentUser?.name || 'Estudante'}
                 </p>
                 <p className="text-[10px] text-slate-400 truncate">
-                  {roleLabels[activeRole]}
+                  {roleLabel}
                 </p>
               </div>
             )}

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { BookOpen, LogOut, Menu, Search, ShieldCheck, UserCheck } from 'lucide-react';
 import { useAuth } from '../../modules/auth/AuthContext';
 import { Badge } from '../design-system/Badge';
+import { ROLE_LABELS, roleOptionOf } from '../roles';
 
 export interface TopbarProps {
   currentViewTitle?: string;
@@ -16,14 +17,14 @@ export const Topbar: React.FC<TopbarProps> = ({
   searchQuery = '',
   onSearchChange,
 }) => {
-  const { currentUser, activeRole, signOut } = useAuth();
+  const { currentUser, activeRole, isAdmin, signOut } = useAuth();
 
   const roleConfigs = {
-    admin: { label: 'Administrador', badge: 'rose' as const, icon: <ShieldCheck className="w-3.5 h-3.5" /> },
+    admin: { label: currentUser ? ROLE_LABELS[roleOptionOf(currentUser)] : 'Administrador', badge: 'rose' as const, icon: <ShieldCheck className="w-3.5 h-3.5" /> },
     teacher: { label: 'Professor', badge: 'emerald' as const, icon: <BookOpen className="w-3.5 h-3.5" /> },
     student: { label: 'Aluno', badge: 'blue' as const, icon: <UserCheck className="w-3.5 h-3.5" /> },
   };
-  const currentRoleBadge = roleConfigs[activeRole];
+  const currentRoleBadge = roleConfigs[isAdmin ? 'admin' : activeRole];
   const initials = currentUser?.name
     ? currentUser.name
         .split(' ')

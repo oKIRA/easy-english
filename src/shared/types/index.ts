@@ -7,6 +7,8 @@ export interface User {
   email: string;
   photoURL?: string | null;
   role: UserRole;
+  /** Só para administradores: como a pessoa usa a plataforma. Sem valor, é professor. */
+  adminProfile?: 'teacher' | 'student';
   status: UserStatus;
   timezone: string;
   createdAt: string;

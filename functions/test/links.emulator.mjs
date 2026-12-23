@@ -76,3 +76,18 @@ test('e-mail vai para o lado que precisa agir ou saber', () => {
   assert.deepEqual([to('student', 'pending'), to('student', 'declined'), to('teacher', 'pending'), to('teacher', 'declined'), to('teacher', 'accepted')],
     ['t1@e.com', 'ana@e.com', 'ana@e.com', 't1@e.com', undefined]);
 });
+
+test('aluno administrador tem professor; professor administrador aparece na lista', async () => {
+  await db.doc('users/as').set({ role: 'admin', adminProfile: 'student', name: 'AS', email: 'as@e.com' });
+  await db.doc('users/at').set({ role: 'admin', adminProfile: 'teacher', name: 'AT', email: 'at@e.com' });
+  await db.doc('teacherProfiles/as').set({ isAcceptingStudents: true });
+  const ids = (await listTeachers(db)).map((teacher) => teacher.id);
+  assert.ok(ids.includes('at') && !ids.includes('as'));
+  await assert.rejects(requestTeacher(db, { studentId: 'at', teacherId: 't1' }), { code: 'permission-denied' });
+  await assert.rejects(requestTeacher(db, { studentId: 'a', teacherId: 'as' }), { code: 'failed-precondition' });
+  await assert.rejects(inviteStudent(db, { teacherId: 't1', email: 'at@e.com' }), { code: 'failed-precondition' });
+  await respond('at', await requestTeacher(db, { studentId: 'as', teacherId: 'at' }), 'accept');
+  assert.equal((await read('users/as')).activeTeacherId, 'at');
+  await respond('as', await inviteStudent(db, { teacherId: 't1', email: 'as@e.com' }), 'accept');
+  assert.equal((await read('users/as')).activeTeacherId, 't1');
+});

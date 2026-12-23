@@ -144,6 +144,7 @@ export const StudentIntegrationsView: React.FC = () => {
               booking.notes || '',
               booking.zoomJoinUrl ? `Sala Zoom: ${booking.zoomJoinUrl}` : '',
             ].filter(Boolean).join('\n'),
+            location: booking.zoomJoinUrl || booking.meetUrl || undefined,
             start: {
               dateTime: new Date(booking.startAt).toISOString(),
               timeZone: booking.timezone || currentUser?.timezone || 'UTC',

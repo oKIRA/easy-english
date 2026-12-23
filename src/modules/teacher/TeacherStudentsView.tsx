@@ -14,6 +14,8 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
+import { listStudents } from '../../services/userService';
+import { isStudent } from '../../shared/roles';
 import { useAuth } from '../auth/AuthContext';
 import { User, StudentProfile, TeacherStudentRelationship } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
@@ -61,14 +63,13 @@ export const TeacherStudentsView: React.FC = () => {
 
       const students: User[] = [];
       if (activeRole === 'admin') {
-        const userSnapshot = await getDocs(query(collection(db, 'users'), where('role', '==', 'student')));
-        userSnapshot.docs.forEach((student) => students.push({ uid: student.id, ...student.data() } as User));
+        students.push(...await listStudents());
       } else {
         const assignedStudents = await Promise.all(
           activeRels.map((relationship) => getDoc(doc(db, 'users', relationship.studentId)))
         );
         assignedStudents.forEach((student) => {
-          if (student.exists() && student.data().role === 'student') {
+          if (student.exists() && isStudent(student.data() as User)) {
             students.push({ uid: student.id, ...student.data() } as User);
           }
         });

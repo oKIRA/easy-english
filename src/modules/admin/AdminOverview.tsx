@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Users, CalendarCheck2 } from 'lucide-react';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
+import { listStudents } from '../../services/userService';
 import { StatCard } from '../../shared/design-system/StatCard';
 import { Button } from '../../shared/design-system/Button';
 import { useToast } from '../../shared/design-system/Toast';
@@ -19,11 +20,11 @@ export const AdminOverview: React.FC<{ onNavigate: (viewId: string) => void }> =
   useEffect(() => {
     async function loadStats() {
       try {
-        const [studentsSnap, bookingsSnap] = await Promise.all([
-          getDocs(query(collection(db, 'users'), where('role', '==', 'student'))),
+        const [students, bookingsSnap] = await Promise.all([
+          listStudents(),
           getDocs(query(collection(db, 'bookings'), where('status', '==', 'confirmed'))),
         ]);
-        setStats({ studentsCount: studentsSnap.size, confirmedBookings: bookingsSnap.size });
+        setStats({ studentsCount: students.length, confirmedBookings: bookingsSnap.size });
       } catch (e) {
         console.error('Failed to load admin overview:', e);
         error('Não foi possível carregar os dados da visão geral', String(e));

@@ -22,6 +22,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
+import { canTeach, isStudent } from '../../shared/roles';
 import { TeacherStudentRelationship, User } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
@@ -62,8 +63,8 @@ export const RelationshipManagement: React.FC = () => {
       const sList: User[] = [];
       usersSnap.forEach((d) => {
         const u = { uid: d.id, ...d.data() } as User;
-        if (u.role === 'teacher' || u.role === 'admin') tList.push(u); // Administrador também pode dar aulas.
-        if (u.role === 'student') sList.push(u);
+        if (canTeach(u)) tList.push(u); // Inclui o professor administrador.
+        if (isStudent(u)) sList.push(u);
       });
 
       const activeRelationships = relList

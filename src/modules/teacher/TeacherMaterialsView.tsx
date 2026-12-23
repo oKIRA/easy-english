@@ -10,6 +10,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
+import { isStudent } from '../../shared/roles';
 import { useAuth } from '../auth/AuthContext';
 import { StudentFeedback, StudentMaterial, TeacherStudentRelationship, User } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
@@ -70,7 +71,7 @@ export const TeacherMaterialsView: React.FC = () => {
         );
         if (!active) return;
         const assignedStudents = studentSnapshots.flatMap((snapshot) => {
-          if (!snapshot.exists() || snapshot.data().role !== 'student') return [];
+          if (!snapshot.exists() || !isStudent(snapshot.data() as User)) return [];
           const relationship = uniqueRelationships.find((item) => item.studentId === snapshot.id);
           return relationship
             ? [{ user: { uid: snapshot.id, ...snapshot.data() } as User, relationship }]

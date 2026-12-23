@@ -11,7 +11,7 @@ import { submitAssessment } from './src/assessments.js';
 import { inviteStudent as createInvite, linkEmail, listTeachers, requestTeacher as createRequest, respondLink } from './src/links.js';
 import * as google from './src/google.js';
 import { AgendaError, bookLesson, cancelLesson, listOpenSlots, rescheduleLesson } from './src/scheduling.js';
-import { changeKind, pendingKind, syncBooking } from './src/sync.js';
+import { applyZoomRoom, changeKind, pendingKind, syncBooking } from './src/sync.js';
 
 const DATABASE = 'ai-studio-fluentlyplatafor-d7e5d02c-1db0-45e7-a1ca-653dfda9c1be';
 // Precisa ser o mesmo oAuthClientId de src/infrastructure/firebase/firebaseConfig.ts.
@@ -260,6 +260,11 @@ export const announceSlots = announcer('availabilitySlots');
 export const announceDashboard = announcer('studentDashboards');
 export const announceProgress = announcer('studentProgress');
 export const announceLink = announcer('teacherStudentRelationships');
+
+export const onZoomRoomSaved = onDocumentWritten(
+  { document: 'integrationConnections/{id}', database: DATABASE, timeoutSeconds: 300, ...withGoogle },
+  (event) => applyZoomRoom(db, event.data?.after.data(), googleClient, event.id),
+);
 
 export const onBookingWritten = onDocumentWritten(
   { document: 'bookings/{bookingId}', database: DATABASE, ...withGoogle },

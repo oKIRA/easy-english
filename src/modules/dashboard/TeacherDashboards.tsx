@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { collection, getDocs, doc, getDoc, query, where } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
 import { errorText } from '../../services/schedulingService';
+import { listStudents } from '../../services/userService';
 import { User } from '../../shared/types';
 import { Card } from '../../shared/design-system/Card';
 import { useToast } from '../../shared/design-system/Toast';
@@ -19,10 +20,7 @@ export const TeacherDashboards: React.FC = () => {
   useEffect(() => {
     let active = true;
     async function loadStudents(): Promise<User[]> {
-      if (activeRole === 'admin') {
-        const all = await getDocs(query(collection(db, 'users'), where('role', '==', 'student')));
-        return all.docs.map((item) => ({ ...item.data(), uid: item.id } as User));
-      }
+      if (activeRole === 'admin') return listStudents();
       const links = await getDocs(query(
         collection(db, 'teacherStudentRelationships'), where('teacherId', '==', teacherId), where('status', '==', 'active')
       ));

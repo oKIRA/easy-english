@@ -44,7 +44,7 @@ import { StudentProgressView } from './modules/student/StudentProgressView';
 import { StudyNotesView } from './modules/notes/StudyNotesView';
 
 function MainAppShell() {
-  const { activeRole } = useAuth();
+  const { activeRole, isAdmin } = useAuth();
   const [currentView, setCurrentView] = useState('overview');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -79,12 +79,26 @@ function MainAppShell() {
   };
 
   const renderCurrentView = () => {
+    // Telas administrativas, iguais para professor administrador e aluno administrador.
+    if (isAdmin) {
+      switch (currentView) {
+        case 'users':
+          return <UserManagement />;
+        case 'relationships':
+          return <RelationshipManagement />;
+        case 'storage':
+          return <StorageQuotaView />;
+        case 'data':
+          return <AdminDataView />;
+        case 'audit':
+          return <AuditLogsView />;
+      }
+    }
+
     if (activeRole === 'admin') {
       switch (currentView) {
         case 'overview':
           return <AdminOverview onNavigate={setCurrentView} />;
-        case 'users':
-          return <UserManagement />;
         case 'students':
           return <TeacherStudentsView />;
         case 'courses':
@@ -97,16 +111,8 @@ function MainAppShell() {
           return <TeacherScheduleView />;
         case 'integrations':
           return <TeacherIntegrationsView />;
-        case 'relationships':
-          return <RelationshipManagement />;
         case 'notes':
           return <TeacherMaterialsView />;
-        case 'storage':
-          return <StorageQuotaView />;
-        case 'data':
-          return <AdminDataView />;
-        case 'audit':
-          return <AuditLogsView />;
         case 'settings':
           return <TeacherIntegrationsView />;
         default:

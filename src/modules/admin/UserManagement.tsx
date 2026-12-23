@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 import {
   collection,
+  getDoc,
   getDocs,
+  deleteField,
   doc,
   deleteDoc,
   updateDoc,
@@ -22,6 +24,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../infrastructure/firebase/firebase';
 import { useAuth } from '../auth/AuthContext';
+import { ROLE_LABELS, RoleOption, roleFieldsOf, roleOptionOf } from '../../shared/roles';
 import { User, UserRole, UserStatus } from '../../shared/types';
 import { Button } from '../../shared/design-system/Button';
 import { Badge } from '../../shared/design-system/Badge';
@@ -43,7 +46,7 @@ export const UserManagement: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [invitations, setInvitations] = useState<UserInvitation[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [roleFilter, setRoleFilter] = useState<'all' | RoleOption>('all');
   const [loading, setLoading] = useState(true);
 
   const [isCreateInvitationOpen, setIsCreateInvitationOpen] = useState(false);
@@ -87,17 +90,21 @@ export const UserManagement: React.FC = () => {
     loadUsers();
   }, []);
 
-  const handleRoleChange = async (userId: string, newRole: UserRole) => {
+  const handleRoleChange = async (userId: string, option: RoleOption) => {
+    const fields = roleFieldsOf(option);
     try {
       await updateDoc(doc(db, 'users', userId), {
-        role: newRole,
+        role: fields.role,
+        adminProfile: fields.adminProfile ?? deleteField(),
         updatedAt: serverTimestamp(),
       });
 
       // If promoted to teacher, create teacher profile if not present
-      if (newRole === 'teacher') {
+      const profileRef = doc(db, 'teacherProfiles', userId);
+      const teaches = option === 'teacher' || option === 'admin_teacher';
+      if (teaches && !(await getDoc(profileRef)).exists()) {
         await setDoc(
-          doc(db, 'teacherProfiles', userId),
+          profileRef,
           {
             teacherId: userId,
             bio: '',
@@ -113,15 +120,16 @@ export const UserManagement: React.FC = () => {
             isAcceptingStudents: true,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          },
-          { merge: true }
+          }
         );
       }
 
       setUsers((prev) =>
-        prev.map((u) => (u.uid === userId ? { ...u, role: newRole } : u))
+        prev.map((u) => (u.uid === userId ? { ...u, adminProfile: undefined, ...fields } : u))
       );
-      success('Papel atualizado com sucesso!', `Usuário agora possui papel ${newRole}.`);
+      success('Papel atualizado com sucesso!', userId === currentUser?.uid
+        ? 'Atualize a página para usar as telas do novo papel.'
+        : `Usuário agora é ${ROLE_LABELS[option].toLowerCase()}.`);
     } catch (err) {
       error('Falha ao atualizar papel', String(err));
     }
@@ -246,7 +254,7 @@ export const UserManagement: React.FC = () => {
     const matchesSearch =
       u.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       u.email.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesRole = roleFilter === 'all' || u.role === roleFilter;
+    const matchesRole = roleFilter === 'all' || roleOptionOf(u) === roleFilter;
     return matchesSearch && matchesRole;
   });
 
@@ -287,9 +295,7 @@ export const UserManagement: React.FC = () => {
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="all">Todos os Papéis</option>
-            <option value="admin">Administrador</option>
-            <option value="teacher">Professor</option>
-            <option value="student">Aluno</option>
+            {Object.entries(ROLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </div>
       </div>
@@ -321,7 +327,7 @@ export const UserManagement: React.FC = () => {
                   </td>
                   <td className="px-4 py-3.5 text-slate-500">{user.email}</td>
                   <td className="px-4 py-3.5">
-                    {user.role === 'admin' && <Badge variant="rose">Admin</Badge>}
+                    {user.role === 'admin' && <Badge variant="rose">{ROLE_LABELS[roleOptionOf(user)]}</Badge>}
                     {user.role === 'teacher' && <Badge variant="emerald">Professor</Badge>}
                     {user.role === 'student' && <Badge variant="blue">Aluno</Badge>}
                   </td>
@@ -341,13 +347,11 @@ export const UserManagement: React.FC = () => {
                   </td>
                   <td className="px-4 py-3.5 text-right">
                     <select
-                      value={user.role}
-                      onChange={(e) => handleRoleChange(user.uid, e.target.value as UserRole)}
+                      value={roleOptionOf(user)}
+                      onChange={(e) => handleRoleChange(user.uid, e.target.value as RoleOption)}
                       className="rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
                     >
-                      <option value="student">Aluno</option>
-                      <option value="teacher">Professor</option>
-                      <option value="admin">Administrador</option>
+                      {Object.entries(ROLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </td>
                   <td className="px-4 py-3.5 text-right">

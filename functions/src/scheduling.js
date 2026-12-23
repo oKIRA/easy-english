@@ -12,7 +12,7 @@ const ms = (iso) => new Date(iso).getTime();
 export const overlaps = (a, b) => ms(a.startAt) < ms(b.endAt) && ms(b.startAt) < ms(a.endAt);
 const isOpen = (booking) => booking.status === 'confirmed' || booking.status === 'pending';
 
-const openBookingsQuery = (db, teacherId) =>
+export const openBookingsQuery = (db, teacherId) =>
   db.collection('bookings').where('teacherId', '==', teacherId).where('status', 'in', ['confirmed', 'pending']);
 
 function notification(userId, type, title, startAt, bookingId) {

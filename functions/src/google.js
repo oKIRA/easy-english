@@ -91,9 +91,12 @@ export async function saveEvent(token, booking, teacher, student) {
     end: { dateTime: booking.endAt, timeZone: booking.timezone },
     extendedProperties: { private: { [BOOKING_PROPERTY]: booking.id } },
     ...(student.email && { attendees: [{ email: student.email }] }),
+    ...(booking.zoomJoinUrl && { location: booking.zoomJoinUrl }),
   };
-  const patch = (id) => call(`${CALENDAR}/${encodeURIComponent(id)}?sendUpdates=none`,
-    authorized(token, { method: 'PATCH', body: JSON.stringify(event) }));
+  // Com Zoom, conferenceData nulo tira do evento o Meet criado antes de a sala ser cadastrada.
+  const changes = booking.zoomJoinUrl ? { ...event, conferenceData: null } : event;
+  const patch = (id) => call(`${CALENDAR}/${encodeURIComponent(id)}?conferenceDataVersion=1&sendUpdates=none`,
+    authorized(token, { method: 'PATCH', body: JSON.stringify(changes) }));
   if (booking.googleCalendarEventId) return patch(booking.googleCalendarEventId);
 
   const id = eventIdFor(booking.id);
