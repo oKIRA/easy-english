@@ -8,8 +8,9 @@ import { AuthProvider, useAuth } from './modules/auth/AuthContext';
 import { ToastProvider, useToast } from './shared/design-system/Toast';
 import { Topbar } from './shared/components/Topbar';
 import { Sidebar } from './shared/components/Sidebar';
+import { LogoMark, LogoWordmark } from './shared/components/Logo';
 import { Button } from './shared/design-system/Button';
-import { GraduationCap, LogIn } from 'lucide-react';
+import { LogIn } from 'lucide-react';
 
 // Admin views
 import { AdminOverview } from './modules/admin/AdminOverview';
@@ -246,11 +247,9 @@ function AuthScreen() {
   return (
     <div className="app-backdrop flex items-center justify-center font-sans text-[#0F172A] antialiased">
       <div className="app-window flex min-h-[min(620px,calc(100vh-24px))] w-full max-w-xl flex-col items-center justify-center gap-5 px-6 py-10 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-lg shadow-blue-600/20">
-          <GraduationCap className="h-7 w-7" />
-        </div>
+        <LogoMark className="h-16 w-16" />
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Easy English</h1>
+          <h1><LogoWordmark className="mx-auto h-9" /></h1>
           <p className="mt-2 text-sm text-slate-500">
             {isSignUp ? 'Crie sua conta para acessar a plataforma.' : 'Entre com sua conta para acessar a plataforma.'}
           </p>
@@ -380,9 +379,7 @@ function AppContent() {
     return (
       <div className="app-backdrop flex items-center justify-center font-sans text-[#0F172A]">
         <div className="app-window flex min-h-[min(560px,calc(100vh-24px))] w-full max-w-xl flex-col items-center justify-center gap-5 px-6 py-10 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-lg shadow-blue-600/20">
-            <GraduationCap className="h-7 w-7" />
-          </div>
+          <LogoMark className="h-16 w-16" />
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">Conta autenticada</h1>
             <p className="mt-2 max-w-md text-sm text-slate-600" role="alert">

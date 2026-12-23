@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../modules/auth/AuthContext';
 import { ROLE_LABELS, roleOptionOf } from '../roles';
+import { LogoMark, LogoWordmark } from './Logo';
 import { Badge } from '../design-system/Badge';
 
 export interface SidebarProps {
@@ -103,14 +104,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div>
           <div className={`h-16 flex items-center border-b border-[#E2E8F0] px-4 ${isCollapsed ? 'justify-center' : 'justify-between'}`}>
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs shrink-0">
-                <GraduationCap className="h-5 w-5" />
-              </div>
+              <LogoMark className="h-9 w-9 shrink-0" />
               {!isCollapsed && (
                 <div className="text-left">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-bold tracking-tight text-slate-900">Easy English</span>
-                  </div>
+                  <LogoWordmark className="h-4" />
                   <span className="text-[10px] text-slate-400 font-medium tracking-tight block">
                     Plataforma de Estudos
                   </span>
